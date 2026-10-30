@@ -64,5 +64,44 @@ class ScheduleTests(unittest.TestCase):
         self.assertEqual(task["status"], "pending")
 
 
+
+
+class DeleteTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.store = Store(Path(self.temp.name) / "data.sqlite3")
+        self.repo = TaskRepository(self.store)
+        self.service = TaskService(self.repo)
+        self.ctx = capabilities.Context(self.service, self.repo, self.store)
+
+    def test_delete_task_removes_it_and_its_records(self):
+        task = capabilities.execute("remind.create", {
+            "title": "交表", "text": "记得交表", "at": "2099-01-01T10:00:00+08:00"}, self.ctx)
+        self.assertTrue(self.repo.delete_task(task["id"]))
+        self.assertEqual(len(self.repo.rows("work_tasks")), 0)
+        self.assertFalse(self.repo.delete_task(task["id"]))
+
+    def test_delete_refuses_while_running(self):
+        task = capabilities.execute("remind.create", {
+            "title": "交表", "text": "记得交表", "at": "2099-01-01T10:00:00+08:00"}, self.ctx)
+        with self.store.connect() as db:
+            db.execute("UPDATE work_tasks SET status='running' WHERE id=?", (task["id"],))
+        with self.assertRaises(ValueError):
+            self.ctx.repository.delete_task(task["id"])
+
+    def test_delete_schedule_removes_its_pending_tasks(self):
+        import datetime as dt
+        base = dt.datetime(2026, 10, 30, 2, 0, tzinfo=dt.timezone(dt.timedelta(hours=8)))
+        self.repo.seed_scan_schedule(base)
+        self.repo.materialize_schedules(base + dt.timedelta(hours=1))
+        self.assertTrue(self.ctx.repository.delete_schedule("nightly-scan"))
+        self.assertEqual(self.repo.rows("task_schedules"), [])
+        self.assertEqual(self.repo.rows("work_tasks"), [])
+        with self.assertRaises(ValueError):
+            capabilities.execute("schedule.delete", {"id": "nightly-scan"}, self.ctx)
+
+
+
 if __name__ == "__main__":
     unittest.main()

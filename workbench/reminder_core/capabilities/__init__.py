@@ -48,6 +48,8 @@ def _build():
         "remind.create": Capability("remind.create", "L1", "在指定时间发一条提醒", remind.create),
         "task.schedule": Capability("task.schedule", "L1", "在指定时间查询或通知", schedule.create),
         "task.cancel": Capability("task.cancel", "L1", "取消一个定时任务", schedule.cancel),
+        "task.delete": Capability("task.delete", "L1", "删除任务及其执行记录", schedule.delete_task),
+        "schedule.delete": Capability("schedule.delete", "L1", "删除一个定时计划", schedule.delete_schedule),
         "item.update": Capability("item.update", "L1", "标记事项完成或恢复", items.update),
         "message.send": Capability("message.send", "L2", "向本人发送飞书消息", message.send),
     }

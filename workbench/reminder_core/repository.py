@@ -96,6 +96,35 @@ class TaskRepository:
                              (item_id, action, day)).fetchone()
             return self.decode(row)
 
+    def delete_task(self, task_id):
+        """Remove a task and its records. Refuses while it is still running."""
+        with self.store.connect() as db:
+            row = db.execute("SELECT status FROM work_tasks WHERE id=?", (task_id,)).fetchone()
+            if not row:
+                return False
+            if row["status"] == "running":
+                raise ValueError("任务正在执行，请稍后再删除")
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("DELETE FROM work_notifications WHERE task_id=?", (task_id,))
+            db.execute("DELETE FROM work_runs WHERE task_id=?", (task_id,))
+            db.execute("DELETE FROM work_tasks WHERE id=?", (task_id,))
+            return True
+
+    def delete_schedule(self, schedule_id):
+        """Remove a schedule and the tasks it generated that never finished."""
+        with self.store.connect() as db:
+            if not db.execute("SELECT 1 FROM task_schedules WHERE id=?", (schedule_id,)).fetchone():
+                return False
+            db.execute("BEGIN IMMEDIATE")
+            pattern = schedule_id + ":%"
+            db.execute("DELETE FROM work_notifications WHERE task_id IN "
+                       "(SELECT id FROM work_tasks WHERE request_key LIKE ? AND origin='schedule')", (pattern,))
+            db.execute("DELETE FROM work_runs WHERE task_id IN "
+                       "(SELECT id FROM work_tasks WHERE request_key LIKE ? AND origin='schedule')", (pattern,))
+            db.execute("DELETE FROM work_tasks WHERE request_key LIKE ? AND origin='schedule'", (pattern,))
+            db.execute("DELETE FROM task_schedules WHERE id=?", (schedule_id,))
+            return True
+
     def find_request(self, request_key):
         with self.store.connect() as db:
             return self.decode(db.execute("SELECT * FROM work_tasks WHERE request_key=?", (request_key,)).fetchone())

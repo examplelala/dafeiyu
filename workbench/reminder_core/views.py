@@ -55,7 +55,8 @@ def task_views(store, limit=200):
         definitions[key] = {'id':key,'title':task['title'],'action':task['action'],'kind':'once',
                             'task_id':task['id'],'status':task['status'],'enabled':active,
                             'next_at':task['execute_at'] if active else None,
-                            'requested_for':task['requested_for'],'run_count':0,'last_run':None}
+                            'requested_for':task['requested_for'],'run_count':0,'last_run':None,
+                            'origin':task['origin']}
         definitions[key]['params'] = json.loads(task['params'])
         definitions[key]['notify'] = bool(task['notify'])
     for definition in definitions.values():

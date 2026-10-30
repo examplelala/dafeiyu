@@ -102,6 +102,14 @@ def post(handler, path, body):
         if action not in ('chat','memory','quiet','hide','show','exit'):raise ValueError('不支持的小鱼操作')
         try:return handler.reply(200, fish_request(action,body, service=handler.server.fish_service()))
         except RuntimeError as exc:return handler.reply(503, {'error':str(exc)})
+    if path == '/api/tasks/delete':
+        if set(body) != {'task_id'} or not isinstance(body.get('task_id'), str):
+            raise ValueError('请提供 task_id')
+        return handler.reply(200, {'result': caps.execute('task.delete', body, capability_context(handler.server))})
+    if path == '/api/schedules/delete':
+        if set(body) != {'id'} or not isinstance(body.get('id'), str):
+            raise ValueError('请提供计划标识')
+        return handler.reply(200, {'result': caps.execute('schedule.delete', body, capability_context(handler.server))})
     if path == '/api/capabilities/execute':
         if set(body) - {'name', 'args', 'confirm'} or not isinstance(body.get('name'), str):
             raise ValueError('请提供能力和参数')
