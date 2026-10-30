@@ -4,6 +4,8 @@ import json,os,secrets,threading,urllib.request,urllib.error,urllib.parse
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent
+import sys as _sys
+if str(ROOT.parent) not in _sys.path:_sys.path.insert(0,str(ROOT.parent))
 DATA=Path(os.environ.get('FISH_DATA',ROOT/'data'))
 WORKBENCH=Path(os.environ.get('FISH_WORKBENCH', str(ROOT.parent/'workbench')))
 DB=WORKBENCH/'reminder.sqlite3'

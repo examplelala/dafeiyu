@@ -1,16 +1,21 @@
-"""Self-only Feishu sender and notification outbox dispatcher."""
+"""Notification outbox dispatcher; delivery goes through the shared channel."""
 import datetime as dt
 import json
 from pathlib import Path
-import shlex
 
-from feishu import wsl
+from core.channels import SendError, feishu as feishu_channel
 from .contracts import Notification, Receipt
 from .settings import TZ
 
+__all__ = ["NotificationDispatcher", "FeishuSelfSender", "SendError", "notify_channel"]
+
 
 def notify_channel(store_path):
-    """Per-deployment switch kept next to the database so tests stay isolated."""
+    """Per-deployment switch kept next to the database so tests stay isolated.
+
+    ``off`` disables the outbox. ``feishu`` and ``fish`` both deliver through
+    the single bound fish chat; the difference is historical.
+    """
     try:
         value = json.loads((Path(store_path).parent / "notify-channel.json").read_text("utf-8-sig"))
         return value.get("channel", "feishu")
@@ -18,42 +23,23 @@ def notify_channel(store_path):
         return "feishu"
 
 
-class SendError(RuntimeError):
-    def __init__(self, message, uncertain=False):
-        super().__init__(message)
-        self.uncertain = uncertain
-
-
 class FeishuSelfSender:
-    def _call(self, args, mutation=False):
-        proc = wsl(" ".join(shlex.quote(str(x)) for x in ["lark-cli"] + args), timeout=120)
-        try:
-            output = json.loads((proc.stdout or proc.stderr or "").strip())
-        except ValueError:
-            raise SendError("飞书响应无法解析", uncertain=mutation) from None
-        if proc.returncode or output.get("ok") is False:
-            error = output.get("error") or {}
-            known_rejection = error.get("type") in ("authorization", "authentication", "validation", "permission", "confirmation")
-            raise SendError(json.dumps(error, ensure_ascii=False), uncertain=mutation and not known_rejection)
-        return output
+    """Deliver to the bound 1:1 chat of the fish bot."""
+
+    def __init__(self, channel=None):
+        self.channel = channel or feishu_channel
 
     def resolve_self(self):
-        auth = self._call(["auth", "status", "--json", "--verify"])
-        user = auth.get("identities", {}).get("user", {})
-        if not user.get("verified") or not user.get("openId"):
-            raise SendError("当前用户身份未通过验证，未发送通知")
-        return user["openId"]
+        config = self.channel.load_config()
+        if not config.get("enabled") or not config.get("chat_id"):
+            raise SendError("飞书小鱼入口未启用，未发送通知")
+        return config["chat_id"]
 
     def send(self, notification):
         if not notification.recipient:
-            raise SendError("没有固定的本人收件人，未发送")
-        data = self._call(["im", "+messages-send", "--as", "bot", "--user-id", notification.recipient,
-                           "--text", notification.text, "--idempotency-key", notification.idempotency_key, "--json"], mutation=True)
-        body = data.get("data") or {}
-        message_id = body.get("message_id") or (body.get("message") or {}).get("message_id")
-        if not message_id:
-            raise SendError("发送响应未返回消息 ID，结果待核对", uncertain=True)
-        return Receipt(message_id, notification.recipient)
+            raise SendError("没有固定的收件会话，未发送")
+        receipt = self.channel.send_text(notification.text, notification.idempotency_key)
+        return Receipt(receipt.message_id, notification.recipient)
 
 
 class NotificationDispatcher:
@@ -70,13 +56,13 @@ class NotificationDispatcher:
             if not row:
                 break
             try:
-                if notify_channel(self.repository.store.path) == "fish":
-                    self.repository.notification_state(row, "redirected", "已由小鱼接管，不重复发送")
-                    result.setdefault("redirected", []).append(row["id"])
+                if notify_channel(self.repository.store.path) == "off":
+                    self.repository.notification_state(row, "cancelled", "通知通道已关闭")
+                    result.setdefault("skipped", []).append(row["id"])
                     continue
                 recipient = self.sender.resolve_self()
                 if row["recipient"] and row["recipient"] != recipient:
-                    raise SendError("当前登录用户发生变化，未向其他账号发送", uncertain=True)
+                    raise SendError("收件会话发生变化，未向其他会话发送", uncertain=True)
                 self.repository.pin_recipient(row, recipient)
                 receipt = self.sender.send(Notification(row["id"], row["text"], row["dedup_key"], recipient))
                 self.repository.notification_state(row, "sent", recipient=recipient, message_id=receipt.message_id)

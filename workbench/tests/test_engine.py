@@ -102,18 +102,16 @@ class TestTaskEngine(unittest.TestCase):
         self.assertEqual(sender.calls, 1)
         self.assertEqual(self.repo.rows("work_notifications")[0]["message_id"], "message-one")
 
-    def test_fish_channel_redirects_without_sending_duplicate(self):
+    def test_fish_channel_uses_the_same_sender(self):
         self.create()
         self.worker.run_ready()
         marker = Path(self.repo.store.path).parent / "notify-channel.json"
         marker.write_text('{"channel":"fish"}', encoding="utf-8")
         self.addCleanup(lambda: marker.unlink(missing_ok=True))
         sender = FakeSender()
-        result = NotificationDispatcher(self.repo, sender, self.clock).flush()
-        self.assertEqual(sender.calls, 0)
-        row = self.repo.rows("work_notifications")[0]
-        self.assertEqual(row["status"], "redirected")
-        self.assertEqual(result["redirected"], [row["id"]])
+        NotificationDispatcher(self.repo, sender, self.clock).flush()
+        self.assertEqual(sender.calls, 1)
+        self.assertEqual(self.repo.rows("work_notifications")[0]["status"], "sent")
 
     def test_send_failure_reuses_result_without_querying_again(self):
         self.create()

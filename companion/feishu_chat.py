@@ -12,31 +12,8 @@ import threading
 import time
 
 from .common import DATA, ROOT, read_json, stamp, write_json
-
-
-def cli_command(profile, args):
-    command = ['lark-cli', '--profile', profile, *args]
-    if os.name == 'nt':
-        return ['wsl.exe', '-d', 'Ubuntu', '-u', 'karl', '--exec', 'bash', '-lc',
-                'exec ' + shlex.join(command)]
-    return command
-
-
-def envelope_from(stdout, stderr):
-    """Parse the CLI JSON envelope even when wsl.exe prefixes stderr noise."""
-    for raw in (stdout, stderr):
-        raw = raw or ''
-        start = raw.find('{')
-        while start != -1:
-            try:
-                value = json.loads(raw[start:])
-            except ValueError:
-                start = raw.find('{', start + 1)
-                continue
-            if isinstance(value, dict):
-                return value
-            start = raw.find('{', start + 1)
-    raise RuntimeError('feishu_reply_unparseable')
+from core.channels import feishu as feishu_channel
+from core.channels.feishu import cli_command, envelope_from
 
 
 class FeishuChatBridge(threading.Thread):
@@ -137,19 +114,9 @@ class FeishuChatBridge(threading.Thread):
         if self.stop.is_set():
             return True
         try:
-            args = ['im','+messages-reply','--as','bot','--message-id',mid,
-                    '--text',reply,'--idempotency-key',hashlib.sha256(('fish:'+mid).encode()).hexdigest()[:40],'--json']
-            process = self._run_cli(cli_command(self.profile, args), capture_output=True, text=True,
-                encoding='utf-8',errors='replace',timeout=45,
-                env=os.environ | {'LARKSUITE_CLI_NO_UPDATE_NOTIFIER':'1','LARKSUITE_CLI_NO_SKILLS_NOTIFIER':'1'},
-                creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
-            envelope = envelope_from(process.stdout, process.stderr)
-            if process.returncode or envelope.get('ok') is not True:
-                raise RuntimeError('feishu_reply_rejected')
-            body = envelope.get('data') or {}
-            receipt = body.get('message_id') or (body.get('message') or {}).get('message_id')
-            if not isinstance(receipt, str) or not receipt.startswith('om_'):
-                raise RuntimeError('feishu_reply_receipt_missing')
+            receipt = feishu_channel.reply_text(
+                mid, reply, 'reply:'+mid, run=self._run_cli,
+                config={'enabled': True, 'profile': self.profile, 'chat_id': self.chat}).message_id
         except Exception as exc:
             # Keep the already generated answer and avoid retrying an uncertain send.
             self.last_error = type(exc).__name__
@@ -172,18 +139,10 @@ class FeishuChatBridge(threading.Thread):
         """Proactively push one workbench event to the bound 1:1 chat."""
         if not self.enabled or not self.chat or not isinstance(text, str) or not text.strip():
             return False
-        args = ['im','+messages-send','--as','bot','--chat-id',self.chat,
-                '--text',text.strip()[:1800],'--json']
-        if key:
-            args += ['--idempotency-key',hashlib.sha256(('fish-event:'+key).encode()).hexdigest()[:40]]
         try:
-            process = self._run_cli(cli_command(self.profile, args), capture_output=True, text=True,
-                encoding='utf-8',errors='replace',timeout=45,
-                env=os.environ | {'LARKSUITE_CLI_NO_UPDATE_NOTIFIER':'1','LARKSUITE_CLI_NO_SKILLS_NOTIFIER':'1'},
-                creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
-            envelope = envelope_from(process.stdout, process.stderr)
-            if process.returncode or envelope.get('ok') is not True:
-                raise RuntimeError('feishu_notify_rejected')
+            feishu_channel.send_text(
+                text, key, run=self._run_cli,
+                config={'enabled': True, 'profile': self.profile, 'chat_id': self.chat})
         except Exception as exc:
             self.last_error = type(exc).__name__
             return False
