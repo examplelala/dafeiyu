@@ -21,7 +21,8 @@ F:\dafeiyu\
 两者如何合体：`workbench/reminder_core/fish_link.py` 把隔壁的 `..\companion` 作为私有包
 `_workbench_fish` 载入 8765 进程，因此 `/api/fish/*`、`/fish-model/*` 都只由一个监听端口提供；
 桌宠本身仍是独立进程（8767）。`companion/common.py` 反向通过 `ROOT.parent/'workbench'`
-找到工作台，两边都不再写死绝对路径，整个仓库可以整体改名/搬家。
+找到工作台，两边都不再写死绝对路径；把 `workbench/` 与 `companion/` 连同父目录整体改名/搬家后
+仍能互相找到（例外：`workbench/skill/` 下两个独立 skill 脚本的默认路径，见迁移说明）。
 
 模型网关是独立的 WorkBuddy Manager（WSL 内 `127.0.0.1:17864`），小鱼通过
 `companion/model_proxy.py` 调用它，仓库里不包含它的代码和数据。
