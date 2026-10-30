@@ -1,0 +1,175 @@
+"""HTTP routes. Auth, sockets and framing belong to serve.py, not here."""
+import json
+import os
+import urllib.parse
+
+from store import BASE, execution_lock
+from progress import record_progress
+from runtime import kick_worker, kick_progress_sync
+from reminder_core.views import item_views, task_views, execution_view
+from reminder_core.manual_trigger import trigger_definition
+from reminder_core.fish_link import fish_request
+from reminder_core.autocontinue import kick_auto
+from reminder_core.model_fallback import ModelFallback
+from reminder_core.dashboard import execution_metrics
+from reminder_core import capabilities as caps
+from .pages import LOGIN_PAGE
+
+
+def capability_context(server):
+    return caps.Context(server.task_service, server.repository, server.store)
+
+
+def get(handler, path):
+    if path == "/login":
+        if handler.authenticated():
+            return handler.redirect("/")
+        return handler.reply(200, LOGIN_PAGE.replace("{{ERROR}}", "").encode(), "text/html; charset=utf-8")
+    if path in ('/api/fish/state','/api/fish/history'):
+        try:return handler.reply(200, fish_request(path.rsplit('/',1)[-1], service=handler.server.fish_service()))
+        except RuntimeError as exc:return handler.reply(503, {'error':str(exc)})
+    if path == "/api/state":
+        store = handler.server.store
+        return handler.reply(200, {
+            "settings": store.settings(), "summary": store.summary(),
+            "items": item_views(store), "reminders": store.list_rows("reminders", 300),
+            "runs": store.list_rows("runs", 200),
+            "busy": bool(handler.server.worker and handler.server.worker.poll() is None),
+            "database": str(store.path), "schedule": "Windows 计划任务 · 每天 03:00",
+            "tunnel_url": handler.server.tunnel.snapshot()['url'],
+            "tunnel": handler.server.tunnel.snapshot(),
+            "progress_events": store.list_rows("progress_events", 100),
+            "sync_jobs": store.list_rows("reminder_jobs", 100),
+            "work_tasks": handler.server.repository.rows("work_tasks"),
+            "work_runs": handler.server.repository.rows("work_runs"),
+            "notifications": handler.server.repository.rows("work_notifications"),
+            "task_schedules": handler.server.repository.rows("task_schedules"),
+            "task_counts": handler.server.repository.counts(),
+            "auto": handler.server.auto.snapshot(),
+            "dashboard": execution_metrics(store),
+            "task_view": task_views(store),
+            "model_policy": ModelFallback(store).snapshot(store.settings()),
+        })
+    if path.startswith('/api/executions/'):
+        row = execution_view(handler.server.store, urllib.parse.unquote(path.rsplit('/',1)[-1]))
+        return handler.reply(200 if row else 404, row or {'error':'执行记录不存在'})
+    if path.startswith('/api/definitions/'):
+        key = urllib.parse.unquote(path.rsplit('/',1)[-1])
+        views = task_views(handler.server.store, limit=None)
+        definition = next((d for d in views['definitions'] if d['id']==key), None)
+        if definition is None:
+            return handler.reply(404, {'error':'任务不存在'})
+        history = [r for r in views['executions'] if r.get('definition_id')==key]
+        return handler.reply(200, {'task':definition,'executions':history[:100],'total':len(history)})
+    if path.startswith("/api/runs/"):
+        row = handler.server.store.run_detail(path.rsplit("/", 1)[-1])
+        return handler.reply(200 if row else 404, row or {"error": "运行记录不存在"})
+    files = {"/": ("index.html", "text/html; charset=utf-8"),
+             "/app.js": ("app.js", "application/javascript; charset=utf-8"),
+             "/time-view.js": ("time-view.js", "application/javascript; charset=utf-8"),
+             "/style.css": ("style.css", "text/css; charset=utf-8"),
+             "/theme.css": ("theme.css", "text/css; charset=utf-8"),
+             "/dashboard.css": ("dashboard.css", "text/css; charset=utf-8"),
+             "/brand.svg": ("brand.svg", "image/svg+xml"),
+             "/brand.png": ("brand.png", "image/png"),
+             "/fish": ("index.html", "text/html; charset=utf-8"),
+             "/fish-markdown.js": ("fish-markdown.js", "application/javascript; charset=utf-8"),
+             "/fish.js": ("fish.js", "application/javascript; charset=utf-8"),
+             "/fish.css": ("fish.css", "text/css; charset=utf-8"),
+             "/fish-entry.js": ("fish-entry.js", "application/javascript; charset=utf-8")}
+    if path not in files:
+        return handler.reply(404, {"error": "页面不存在"})
+    name, content_type = files[path]
+    body = (BASE / "static" / name).read_bytes() if content_type == "image/png" else (BASE / "static" / name).read_text(encoding="utf-8")
+    if name in ("index.html","fish.html"):
+        body = body.replace("{{TOKEN}}", handler.server.token).replace("{{HEADER}}", "X-Reminder-Token")
+    return handler.reply(200, body if isinstance(body, bytes) else body.encode(), content_type)
+
+
+def post(handler, path, body):
+    if path in ('/api/tunnel/start', '/api/tunnel/stop'):
+        if body:
+            raise ValueError('此操作不需要额外参数')
+        if path.endswith('/start'):
+            if not handler.server.remote_password:
+                raise ValueError('请先配置访问口令，再开启公网访问')
+            return handler.reply(202, {'tunnel': handler.server.tunnel.start()})
+        return handler.reply(200, {'tunnel': handler.server.tunnel.stop()})
+    if path.startswith('/api/fish/'):
+        action=path.rsplit('/',1)[-1]
+        if action not in ('chat','memory','quiet','hide','show','exit'):raise ValueError('不支持的小鱼操作')
+        try:return handler.reply(200, fish_request(action,body, service=handler.server.fish_service()))
+        except RuntimeError as exc:return handler.reply(503, {'error':str(exc)})
+    if path == '/api/schedule':
+        if set(body) - {'id', 'times'} or not isinstance(body.get('id'), str):
+            raise ValueError('请提供定时任务和检查时刻')
+        return handler.reply(200, {'schedule': handler.server.repository.update_schedule_times(body['id'], body['times'])})
+    if path == "/api/settings":
+        return handler.reply(200, {"settings": handler.server.store.save_settings(body)})
+    if path == '/api/items/progress':
+        if set(body) != {'item_id','action','request_key','observed_at'} or not isinstance(body['item_id'],str) or body['action'] not in ('complete','reopen'):
+            raise ValueError('请提供事项、complete/reopen、request_key 和 observed_at')
+        if not isinstance(body['request_key'],str) or not body['request_key'] or not isinstance(body['observed_at'],str) or not body['observed_at']:
+            raise ValueError('操作标识和时间不能为空')
+        store = handler.server.store
+        try:
+            with execution_lock(store.path.parent):
+                result = record_progress(store, {**body,
+                    'evidence':'用户在工作台标记完成' if body['action']=='complete' else '用户在工作台恢复跟进',
+                    'source':'web-workbench'}, apply=True, origin='web')
+        except RuntimeError as exc:
+            if str(exc) == '已有一轮检查正在执行':
+                return handler.reply(409, {'error':'后台正在更新事项，请稍后重试。'})
+            raise
+        sync_pid = None
+        try:
+            sync_pid = kick_progress_sync(store)
+        except OSError:
+            pass  # Durable pending jobs are retried by the minute dispatcher.
+        item = next(x for x in item_views(store) if x['item_id']==body['item_id'])
+        return handler.reply(200, {'progress':result,'item':item,'sync_pending':item['reminder_sync_pending'],'sync_pid':sync_pid})
+    if path == "/api/auto/create":
+        task = handler.server.auto.create(body)
+        return handler.reply(201, {"task": task})
+    if path in ("/api/auto/start", "/api/auto/stop"):
+        valid_keys = {"task_id", "rounds"} if path.endswith("/start") else {"task_id"}
+        if "task_id" not in body or not set(body) <= valid_keys or not isinstance(body["task_id"], str):
+            raise ValueError("请提供 task_id")
+        task_id = body["task_id"]
+        if path.endswith("/start"):
+            if os.name != "nt" and not os.environ.get("REMINDER_ALLOW_LINUX_RUN"):
+                raise ValueError("请从 Windows 工作台启动，以使用本机 Claude 模型网关")
+            task = handler.server.auto.start(task_id, body.get("rounds"))
+            kick_auto(handler.server.auto, task_id)
+        else:
+            task = handler.server.auto.stop(task_id)
+        return handler.reply(200, {"task": task})
+    if path == '/api/definitions/trigger':
+        if set(body) != {'definition_id', 'request_key', 'preview'}:
+            raise ValueError('请提供任务标识、操作标识和预览方式')
+        if os.name != 'nt' and not os.environ.get('REMINDER_ALLOW_LINUX_RUN'):
+            return handler.reply(400, {'error':'请从 Windows 工作台启动执行'})
+        task = trigger_definition(handler.server.repository, **body)
+        pid = kick_worker(handler.server.repository) if task['status']=='ready' else None
+        return handler.reply(202, {'task':task, 'worker_pid':pid})
+    if path == "/api/tasks/create":
+        task = caps.execute("task.schedule", body, capability_context(handler.server))
+        if task["status"] == "ready" and os.name == "nt":
+            kick_worker(handler.server.repository)
+        return handler.reply(201, {"task": task})
+    if path == "/api/tasks/cancel":
+        if set(body) != {"task_id"} or not isinstance(body["task_id"], str):
+            raise ValueError("请提供 task_id")
+        return handler.reply(200, {"task": caps.execute("task.cancel", body, capability_context(handler.server))})
+    if path == "/api/run":
+        if set(body) != {"apply"} or type(body["apply"]) is not bool:
+            raise ValueError("apply 必须为布尔值")
+        if os.name != "nt" and not os.environ.get("REMINDER_ALLOW_LINUX_RUN"):
+            return handler.reply(400, {"error": "自动执行依赖 Windows 模型网关，请在 Windows 中启动管理页；当前仍可查看数据和保存配置"})
+        with handler.server.worker_lock:
+            if handler.server.worker and handler.server.worker.poll() is None:
+                return handler.reply(409, {"error": "已有检查正在运行"})
+            task = handler.server.task_service.create({"title": "手动开放事项检查", "action": "scan", "apply": body["apply"], "notify": False}, origin="web", internal=True)
+            pid = kick_worker(handler.server.repository)
+        return handler.reply(202, {"started": True, "task_id": task["id"], "worker_pid": pid, "mode": "APPLY" if body["apply"] else "DRY_RUN"})
+    return handler.reply(404, {"error": "接口不存在"})

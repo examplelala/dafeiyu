@@ -21,27 +21,30 @@
 ## 1. 模块清单
 
 ```
-core/
-├─ contracts.py          Event / Message / Receipt / Action / Result / Job
-│                        Channel / Capability 两个 Protocol（零依赖）
-├─ store/                唯一碰 SQLite 的地方（db + 每表一个 repo + read_model）
-├─ domain/               纯规则：能否提醒 / 任务流转 / 去重 / 主动策略 / 额度
-├─ capabilities/         唯一能产生副作用：remind / schedule / search / items / message / calendar / proactive
-├─ brain/                模型与上下文：context / prompt / llm / answer / plan（不写库、不发消息）
-├─ scheduler.py          tick()：到点把 Job 交给 capabilities
-├─ channels/             收：归一成 Event；发：唯一 send()
-│  ├─ base.py (SendError)
-│  ├─ feishu.py          飞书 bot（xiaoyu profile + 绑定会话）
-│  ├─ desktop.py         桌宠气泡
-│  └─ web.py             页面/SSE
-└─ app/                  wiring（唯一装配）+ routes（纯路由）+ server（HTTP）
+core/                     两个进程共用的内核（不依赖任何业务模块）
+├─ contracts.py           Event / Message / Receipt
+├─ channels/              唯一外发出口（base / feishu）
+└─ read_model.py          工作台库的只读投影（小鱼用，不写 SQL）
 
-companion/               桌宠运行时：launcher / dsh-pet 桥 / TTS
-                         只实现 channels/desktop 的渲染侧，不含业务
+workbench/
+├─ reminder_core/
+│  ├─ capabilities/       唯一能产生副作用：remind / schedule / items / message
+│  ├─ domain（纯规则）     policy · schedules · followups 校验
+│  ├─ store               store.py + repository.py + read_model 的来源
+│  ├─ brain               model_adapter · prompt-scan · followups 结构
+│  ├─ scheduler.py        tick()
+│  ├─ notifier.py         通知 outbox → core.channels
+│  └─ views.py            读模型
+├─ app/                   routes（纯路由） + pages（登录页）
+├─ serve.py               只做 socket / 认证 / 转发
+└─ static/                页面资源
+
+companion/                桌宠运行时：launcher / dsh-pet 桥 / TTS / 飞书入口
+                          只消费 core.read_model 与 core.channels，不含业务
 ```
 
-**已落地（S1）**：`core/contracts.py`、`core/channels/{base,feishu}.py`；
-`workbench/reminder_core/notifier.py` 与 `companion/feishu_chat.py` 已改为走同一个出口。
+**已完成**：S1（统一出口）、S2（能力层）、S3（路由拆分 + 只读投影）。
+`core/` 只放跨进程契约；业务能力留在 `workbench/reminder_core/`，避免 core 反向依赖业务。
 
 ## 2. 允许依赖（DAG，不能有环）
 
@@ -111,15 +114,18 @@ Capability (args, ctx) -> Result   + level: L0/L1/L2
 | 每个 capability 有 level + 幂等 | `tests/test_registry.py`（待建） |
 | `channels` 里禁止 `sqlite3` / `domain` | grep 检查 |
 | `capabilities` 里禁止 `lark` / `requests` / `pet.say` | grep 检查 |
-| 共享出口的行为（幂等键、回执、无消息 ID 视为不确定） | `workbench/tests/test_channels.py` ✅ 已建 |
+| 共享出口的行为（幂等键、回执、无消息 ID 视为不确定） | `workbench/tests/test_channels.py` ✅ |
+| 每个 capability 有 level，L2 必须确认 | `workbench/tests/test_capabilities.py` ✅ |
+| 扫描失败重试 / 同日去重 | `workbench/tests/test_retry.py`、`test_followups.py` ✅ |
 
 ## 7. 迁移计划
 
 | 步骤 | 内容 | 状态 |
 |---|---|---|
 | **S1** | `contracts` + 统一出口 `core.channels.feishu`；通知队列不再 `redirected` | ✅ 完成 |
-| **S2** | `capabilities` 薄壳（remind/schedule/search/items/message） + 调用点改路 | ⬜ |
-| **S3** | `serve.py` 拆路由；`context.py` 改读 workbench 只读接口 | ⬜ |
+| **S2** | `capabilities`（remind / schedule / cancel / item / message）+ L1/L2 级别 | ✅ 完成 |
+| **S3** | `serve.py` 拆出 `app/routes.py`；`context.py` 改用 `core.read_model` | ✅ 完成 |
+| **核心** | 扫描失败 30 分钟重试一次；同一事项同一天同类安排去重 | ✅ 完成 |
 
 功能（规划轮三输出、主动说重要的事）排在 S1 之后、S3 之前——它们只新增文件，不改边界。
 

@@ -1,26 +1,22 @@
-"""Read the existing workbench as facts; never mutate business state."""
+"""Read the workbench as facts; never mutate business state.
+
+The SQL itself lives in core.read_model so the pet never depends on the
+workbench's table layout. Persona and rules stay here because they are the
+pet's, not the workbench's.
+"""
+import datetime as dt, json, sqlite3
 from contextlib import closing
-import datetime as dt,json,sqlite3
 if __package__:
  from .common import DB,PERSONA,TZ,DATA,memory,stamp
 else:
  from common import DB,PERSONA,TZ,DATA,memory,stamp
+from core.read_model import settings as read_settings, snapshot as read_snapshot
 
 def settings(database=None):
- with closing(sqlite3.connect('file:'+(database or DB).as_posix()+'?mode=ro',uri=True,timeout=3)) as db:
-  return {k:json.loads(v) for k,v in db.execute('SELECT key,value FROM settings')}
+ return read_settings(database or DB)
 
 def snapshot(database=None):
- with closing(sqlite3.connect('file:'+(database or DB).as_posix()+'?mode=ro',uri=True,timeout=3)) as db:
-  db.row_factory=sqlite3.Row
-  def rows(sql):return [dict(r) for r in db.execute(sql)]
-  return {
-   'items':rows("SELECT item_id,title,status,deadline,progress_note FROM items WHERE status IN ('open','deferred') ORDER BY updated_at DESC LIMIT 25"),
-   'tasks':rows("SELECT id,title,action,status,execute_at,error FROM work_tasks ORDER BY created_at DESC LIMIT 15"),
-   'runs':rows("SELECT id,task_id,status,started_at,finished_at,error,result FROM work_runs ORDER BY started_at DESC LIMIT 10"),
-   'auto':rows("SELECT id,title,status,rounds,max_rounds,error,last_result FROM auto_tasks ORDER BY updated_at DESC LIMIT 10"),
-   'notices':rows("SELECT id,task_id,status,text,created_at FROM work_notifications ORDER BY created_at DESC LIMIT 10"),
-   'reminders':rows("SELECT id,title,status,notify_at FROM reminders ORDER BY notify_at DESC LIMIT 15")}
+ return read_snapshot(database or DB)
 
 def system_context(database=None):
  prefs=memory()

@@ -277,7 +277,7 @@ class TestHTTP(unittest.TestCase):
         task = json.loads(data)['task']
         self.assertEqual(task['model'], 'cn:deepseek-v4.1-flash')
         self.assertEqual(task['status'], 'paused')
-        with patch.dict('os.environ', {'REMINDER_ALLOW_LINUX_RUN': '1'}), patch('serve.kick_auto') as kick:
+        with patch.dict('os.environ', {'REMINDER_ALLOW_LINUX_RUN': '1'}), patch('app.routes.kick_auto') as kick:
             code, _, data = self.request('POST', '/api/auto/start', json.dumps({'task_id': task['id']}), auth)
             self.assertEqual(code, 200)
             self.assertEqual(json.loads(data)['task']['session_id'], task['session_id'])
@@ -285,7 +285,7 @@ class TestHTTP(unittest.TestCase):
         code, _, data = self.request('POST', '/api/auto/stop', json.dumps({'task_id': task['id']}), auth)
         self.assertEqual(code, 200)
         self.assertEqual(json.loads(data)['task']['status'], 'paused')
-        with patch.dict('os.environ', {'REMINDER_ALLOW_LINUX_RUN': '1'}), patch('serve.kick_auto'):
+        with patch.dict('os.environ', {'REMINDER_ALLOW_LINUX_RUN': '1'}), patch('app.routes.kick_auto'):
             code, _, data = self.request('POST', '/api/auto/start', json.dumps({'task_id': task['id'], 'rounds': 7}), auth)
             self.assertEqual(code, 200)
             self.assertEqual(json.loads(data)['task']['max_rounds'], 7)

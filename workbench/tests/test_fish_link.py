@@ -18,7 +18,7 @@ class FishLinkHTTPTests(unittest.TestCase):
  def test_fish_history_and_chat_use_existing_auth_and_do_not_expose_bridge_key(self):
   self.assertEqual(self.request('/api/fish/history')[0],401)
   self.server.allow_local=True
-  with patch('serve.fish_request',return_value={'ok':True,'messages':[]}) as fish:
+  with patch('app.routes.fish_request',return_value={'ok':True,'messages':[]}) as fish:
    self.assertEqual(self.request('/api/fish/history')[0],200)
    fish.assert_called_with('history',service=self.server._fish)
    self.assertEqual(self.request('/api/fish/chat',{'text':'你好'})[0],403)

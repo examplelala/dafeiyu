@@ -131,7 +131,7 @@ class TestUnifiedHTTP(unittest.TestCase):
         self.assertEqual(self.request('POST','/api/items/progress',body,self.headers|{'Origin':'https://untrusted.example'})[0],403)
         self.assertEqual(self.request('POST','/api/items/progress',body|{'action':'delete'},self.headers)[0],400)
         self.assertEqual(self.request('POST','/api/items/progress',body|{'item_id':'missing'},self.headers)[0],400)
-        with patch('serve.kick_progress_sync',return_value=None):
+        with patch('app.routes.kick_progress_sync',return_value=None):
             with execution_lock(Path(self.temp.name)):
                 self.assertEqual(self.request('POST','/api/items/progress',body,self.headers)[0],409)
             code,data=self.request('POST','/api/items/progress',body,self.headers)

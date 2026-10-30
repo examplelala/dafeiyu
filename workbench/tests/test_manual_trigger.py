@@ -116,7 +116,7 @@ class ManualTriggerHTTPTests(TestUnifiedHTTP):
         self.server.allow_local=True
         self.assertEqual(self.request('POST',endpoint,body)[0],403)
         self.assertEqual(self.request('POST',endpoint,body,self.headers|{'Origin':'https://bad.example'})[0],403)
-        with patch.dict('os.environ',{'REMINDER_ALLOW_LINUX_RUN':'1'}), patch('serve.kick_worker',return_value=123) as kick:
+        with patch.dict('os.environ',{'REMINDER_ALLOW_LINUX_RUN':'1'}), patch('app.routes.kick_worker',return_value=123) as kick:
             self.assertEqual(self.request('POST',endpoint,body|{'extra':True},self.headers)[0],400)
             code,result=self.request('POST',endpoint,body,self.headers)
             self.assertEqual(code,202)
