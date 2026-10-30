@@ -73,9 +73,13 @@ class MaterialiseTests(unittest.TestCase):
         self.assertEqual(result["times"], ["09:00", "21:00"])
         self.assertEqual(result["next_at"], "2026-10-30T09:00:00+08:00")
 
-    def test_unknown_schedule(self):
-        with self.assertRaises(ValueError):
-            self.repo.update_schedule_times("nope", ["03:00"], stamp=BASE)
+    def test_missing_schedule_is_recreated(self):
+        with self.store.connect() as db:
+            db.execute("DELETE FROM task_schedules")
+        result = self.repo.update_schedule_times("nightly-scan", ["07:30"], stamp=BASE)
+        self.assertEqual(result["times"], ["07:30"])
+        self.assertEqual(result["next_at"], "2026-10-30T07:30:00+08:00")
+        self.assertEqual(len(self.repo.rows("task_schedules")), 1)
 
 
 if __name__ == "__main__":

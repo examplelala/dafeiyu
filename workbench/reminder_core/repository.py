@@ -191,15 +191,20 @@ class TaskRepository:
             return ["%02d:00" % int(row["daily_hour"])]
 
     def update_schedule_times(self, schedule_id, times, stamp=None):
+        """Set check times; recreates the plan if it was deleted earlier."""
         stamp = stamp or dt.datetime.now(TZ)
         times = parse_times(times)
+        due = next_slot(stamp, times)
         with self.store.connect() as db:
             row = db.execute("SELECT * FROM task_schedules WHERE id=?", (schedule_id,)).fetchone()
-            if not row:
-                raise ValueError("没有这个定时任务")
-            due = next_slot(stamp, times)
-            db.execute("UPDATE task_schedules SET daily_times=?,daily_hour=?,next_at=? WHERE id=?",
-                       (json.dumps(times), int(times[0][:2]), due.isoformat(timespec="seconds"), schedule_id))
+            if row:
+                db.execute("UPDATE task_schedules SET daily_times=?,daily_hour=?,next_at=? WHERE id=?",
+                           (json.dumps(times), int(times[0][:2]), due.isoformat(timespec="seconds"), schedule_id))
+            else:
+                db.execute("INSERT INTO task_schedules(id,title,action,params,next_at,daily_hour,daily_times,enabled) "
+                           "VALUES(?,?,?,?,?,?,?,1)",
+                           (schedule_id, "每日开放事项检查", "scan", json.dumps({"apply": True}),
+                            due.isoformat(timespec="seconds"), int(times[0][:2]), json.dumps(times)))
         return {"id": schedule_id, "times": times, "next_at": due.isoformat(timespec="seconds")}
 
     def materialize_schedules(self, stamp):
