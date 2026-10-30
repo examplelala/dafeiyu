@@ -66,7 +66,23 @@ def prepare_pet_config():
   write_json(path,{'whisperPrompt':PERSONA,'chatMemoryRounds':12,'notificationsEnabled':False,
     'pets':[{'id':'main','name':memory()['name'],'size':320,'balanceEnabled':False,'whisperEnabled':False,'workStatusEnabled':True,'fixedEnabled':False,'display':'desktop','position':{'corner':'bottom-right','marginX':28,'marginY':35}}]})
 
+def harden_pet_settings():
+ # A copied/moved tree inherits permissive ACLs; dsh-pet refuses to read its AI
+ # settings unless the file is owner-only. Re-apply the same ACL it expects.
+ path=HOME/'dsh-pet/standalone-ai.json'
+ if os.name!='nt' or not path.exists():return
+ try:
+  import re
+  flags=subprocess.CREATE_NO_WINDOW
+  identity=subprocess.run(['whoami','/user','/fo','csv','/nh'],capture_output=True,text=True,creationflags=flags).stdout
+  match=re.search(r'S-1-\d+(?:-\d+)+',identity)
+  if not match:return
+  subprocess.run(['icacls',str(path),'/inheritance:r','/grant:r','*'+match.group(0)+':F'],capture_output=True,creationflags=flags)
+ except Exception:
+  pass
+
 def ensure_pet():
+ harden_pet_settings()
  pet=PetClient()
  try:pet.health();return pet,False
  except Exception:pass

@@ -17,6 +17,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch {}
 $OldWorkbench = 'F:\hema\agent-runs\reminder'
 $OldCompanion = 'F:\hema\agent-runs\fish-companion'
 $NewRoot      = 'F:\dafeiyu'
@@ -87,7 +88,7 @@ foreach ($task in (Get-ScheduledTask | Where-Object { $_.TaskPath -notlike '\Mic
         $newExecute = Convert-PathText $action.Execute
         $newArgs    = Convert-PathText $action.Arguments
         $newWorkDir = Convert-PathText $action.WorkingDirectory
-        if ($newExecute -ne $action.Execute -or $newArgs -ne $action.Arguments -or $newWorkDir -ne $action.WorkingDirectory) { $dirty = $true }
+        if ([string]$newExecute -ne [string]$action.Execute -or [string]$newArgs -ne [string]$action.Arguments -or [string]$newWorkDir -ne [string]$action.WorkingDirectory) { $dirty = $true }
         if ([string]::IsNullOrEmpty($newExecute)) { $skip = $true; break }
         if ([string]::IsNullOrEmpty($newArgs)) {
             $copy = New-ScheduledTaskAction -Execute $newExecute
@@ -134,7 +135,7 @@ foreach ($root in $shortcutRoots) {
         $newTarget = Convert-PathText $sc.TargetPath
         $newArgs   = Convert-PathText $sc.Arguments
         $newWorkDir = Convert-PathText $sc.WorkingDirectory
-        if ($newTarget -eq $sc.TargetPath -and $newArgs -eq $sc.Arguments -and $newWorkDir -eq $sc.WorkingDirectory) { continue }
+        if ([string]$newTarget -eq [string]$sc.TargetPath -and [string]$newArgs -eq [string]$sc.Arguments -and [string]$newWorkDir -eq [string]$sc.WorkingDirectory) { continue }
         $lnkCount++
         Write-Host ("  {0}" -f $lnk.FullName)
         Write-Host ("    -> {0} {1}" -f $newTarget, $newArgs)
