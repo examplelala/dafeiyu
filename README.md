@@ -61,3 +61,5 @@ python -m unittest discover -s tests -v
 - `workbench/static/fish.html` 与 `companion/static/chat.html` 是聊天页的旧副本；
   当前 `/fish` 实际返回 `workbench/static/index.html`（聊天已并入工作台的 tab）。
 - `workbench/launch-console.ps1` 是早期只开工作台的入口，日常请用桌面“小鱼”快捷方式。
+- 复制/移动整个仓库后，桌宠第一次启动可能报 `Cannot securely load standalone AI settings`；
+  Windows ACL 继承导致的，`companion/launcher.py` 启动前会按当前用户 SID 自动收紧该文件权限。

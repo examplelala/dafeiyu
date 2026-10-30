@@ -133,6 +133,7 @@ if __name__=='__main__':
   acquired=kernel.WaitForSingleObject(handle,45000) in (0,128)
   if not acquired:raise RuntimeError('小鱼正在启动，请稍等一会儿再点')
   result=start()
+  (DATA/'launch-error.json').unlink(missing_ok=True)
   if sys.stdout:print(json.dumps(result,ensure_ascii=False))
  except Exception as exc:
   DATA.mkdir(parents=True,exist_ok=True);write_json(DATA/'launch-error.json',{'time':stamp(),'error':str(exc)})
