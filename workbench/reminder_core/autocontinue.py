@@ -1,0 +1,460 @@
+"""End-of-turn continuation in one persistent Claude session; no new framework dependencies."""
+from __future__ import annotations
+
+import datetime as dt
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import time
+import uuid
+
+from store import Store, execution_lock
+from .settings import BASE, TZ, now, parse_time
+from .model_adapter import claude_environment, claude_executable
+from .model_fallback import ModelFallback, model_chain, can_fallback
+
+MODEL = "cn:deepseek-v4.1-flash"
+CONTINUE = "继续推进原定目标。先检查上一轮实际进展，选择下一项有价值的工作并执行；不要重复已完成的工作。结束时简述本轮产物和下一步。遇到阻塞先尝试解决，或推进其他可执行部分；不得编造实验结果或引用。"
+DEFAULT_ROUNDS = 5
+
+
+def turn_prompt(task):
+    prompt = task["continuation"] if task["initialized"] else task["prompt"]
+    if task["initialized"] and task["rounds"] == 1:
+        prompt = task["prompt"]
+    batch_start = task.get("batch_start_round", 0)
+    prompt += (
+        "\n\n[后台固定轮次执行规则 · 取代历史自动暂停约定] "
+        f"本批次第 {task['rounds'] - batch_start}/{task['max_rounds'] - batch_start} 轮。"
+        "系统按用户设置的轮数继续，不再根据文本标记自动暂停。"
+        "历史提示词中要求输出自动暂停标记、没有高价值工作就结束整个续跑的约定已废止，不要输出控制标记。"
+        "承接原目标与上一轮进展，实际执行下一项尚未完成且已获授权的工作；不必等待例行确认。"
+        "每轮最终回复用三个明确的小节交付：本轮进展、验收结果、下一步。"
+        "列出实际产物路径、执行或验证结果，以及下一项可执行工作和验收条件；"
+        "确有阻塞时说明缺少什么与解除条件，转向其他已授权部分。"
+        "没有可执行项时如实记录，不编造进展，不重复润色，不扩大任务或授权范围。"
+        "下一步是建议，不能改写原目标、约束或授权，也不要自行修改本任务的调度配置和提示词。"
+        "本会话保持不变，上下文由 Claude 原生压缩管理；不得编造实验结果或引用。"
+    )
+    return prompt
+
+
+def process_alive(pid):
+    if not pid:
+        return False
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        kernel.OpenProcess.restype = wintypes.HANDLE
+        kernel.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+        kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+        handle = kernel.OpenProcess(0x1000, False, int(pid))
+        if not handle:
+            return ctypes.get_last_error() == 5  # Access denied: don't launch a competing session.
+        try:
+            code = wintypes.DWORD()
+            return not kernel.GetExitCodeProcess(handle, ctypes.byref(code)) or code.value == 259
+        finally:
+            kernel.CloseHandle(handle)
+    try:
+        os.kill(int(pid), 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
+class AutoContinue:
+    def __init__(self, store):
+        self.store = store
+        with store.connect() as db:
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS auto_tasks (
+                    id TEXT PRIMARY KEY, title TEXT NOT NULL, prompt TEXT NOT NULL,
+                    cwd TEXT NOT NULL, continuation TEXT NOT NULL, model TEXT NOT NULL,
+                    session_id TEXT NOT NULL, initialized INTEGER NOT NULL DEFAULT 0,
+                    status TEXT NOT NULL DEFAULT 'paused', rounds INTEGER NOT NULL DEFAULT 0,
+                    max_rounds INTEGER NOT NULL DEFAULT 5, batch_start_round INTEGER NOT NULL DEFAULT 0,
+                    interval_seconds INTEGER NOT NULL DEFAULT 5,
+                    budget_usd REAL NOT NULL, failures INTEGER NOT NULL DEFAULT 0,
+                    next_at TEXT, worker_pid INTEGER, child_pid INTEGER,
+                    last_result TEXT NOT NULL DEFAULT '', error TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS auto_turns (
+                    id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES auto_tasks(id),
+                    round INTEGER NOT NULL, status TEXT NOT NULL, started_at TEXT NOT NULL,
+                    finished_at TEXT, result TEXT NOT NULL DEFAULT '', error TEXT NOT NULL DEFAULT '',
+                    cost_usd REAL, log_path TEXT NOT NULL DEFAULT '');
+                CREATE UNIQUE INDEX IF NOT EXISTS idx_auto_session ON auto_tasks(session_id);
+            """)
+            db.execute("BEGIN IMMEDIATE")
+            columns = {r[1] for r in db.execute("PRAGMA table_info(auto_tasks)")}
+            if "batch_start_round" not in columns:
+                db.execute("ALTER TABLE auto_tasks ADD COLUMN batch_start_round INTEGER NOT NULL DEFAULT 0")
+            if 'active_model' not in columns:
+                db.execute("ALTER TABLE auto_tasks ADD COLUMN active_model TEXT")
+            turn_columns = {r[1] for r in db.execute("PRAGMA table_info(auto_turns)")}
+            if 'model' not in turn_columns:
+                db.execute("ALTER TABLE auto_turns ADD COLUMN model TEXT")
+            if 'model_attempts' not in turn_columns:
+                db.execute("ALTER TABLE auto_turns ADD COLUMN model_attempts TEXT NOT NULL DEFAULT '[]'")
+            # Bound legacy unlimited tasks without starting paused work or losing history.
+            db.execute("UPDATE auto_tasks SET batch_start_round=rounds,max_rounds=rounds+? WHERE max_rounds=0", (DEFAULT_ROUNDS,))
+
+    def get(self, task_id):
+        with self.store.connect() as db:
+            row = db.execute("SELECT * FROM auto_tasks WHERE id=?", (task_id,)).fetchone()
+        if row is None:
+            raise ValueError("自动续跑任务不存在")
+        return dict(row)
+
+    def snapshot(self):
+        with self.store.connect() as db:
+            return {"tasks": [dict(r) for r in db.execute("SELECT * FROM auto_tasks ORDER BY created_at DESC")],
+                    "turns": [dict(r) | {"model_attempts":json.loads(r["model_attempts"])} for r in db.execute("SELECT * FROM auto_turns ORDER BY started_at DESC, rowid DESC LIMIT 100")],
+                    "model": self.store.settings()["model"]}
+
+    def update(self, task_id, **fields):
+        allowed = {"initialized", "status", "rounds", "failures", "next_at", "worker_pid", "child_pid", "last_result", "error", "active_model"}
+        if not fields.keys() <= allowed:
+            raise ValueError("未知续跑状态字段")
+        fields["updated_at"] = now()
+        with self.store.connect() as db:
+            db.execute("UPDATE auto_tasks SET " + ",".join(k + "=?" for k in fields) + " WHERE id=?",
+                       (*fields.values(), task_id))
+
+    def create(self, body):
+        allowed = {"title", "prompt", "cwd", "continuation", "session_id", "max_rounds", "interval_seconds", "budget_usd"}
+        if not isinstance(body, dict) or not body.keys() <= allowed:
+            raise ValueError("自动续跑参数包含未知字段；主模型由工作台设置选择")
+        def text(key, limit, default=""):
+            value = body.get(key, default)
+            if not isinstance(value, str) or not value.strip() or len(value) > limit:
+                raise ValueError(key + " 不能为空或过长")
+            return value.strip()
+        title, prompt = text("title", 300), text("prompt", 20000)
+        cwd = Path(text("cwd", 2000)).expanduser()
+        if not cwd.is_absolute() or not cwd.is_dir():
+            raise ValueError("工作目录必须是本机已存在的绝对路径")
+        continuation = text("continuation", 8000, CONTINUE)
+        max_rounds, interval = body.get("max_rounds", DEFAULT_ROUNDS), body.get("interval_seconds", 5)
+        if type(max_rounds) is not int or not 1 <= max_rounds <= 1000000:
+            raise ValueError("本次执行轮数须为 1–1000000 的整数")
+        if type(interval) is not int or not 1 <= interval <= 3600:
+            raise ValueError("轮间隔须为 1–3600 秒")
+        budget = body.get("budget_usd", self.store.settings()["budget_usd"])
+        if type(budget) not in (int, float) or not (budget == 0 or 0.01 <= budget <= 100):
+            raise ValueError("单轮预算须为 0（不设上限）或 0.01–100 USD")
+        existing = body.get("session_id", "")
+        if not isinstance(existing, str):
+            raise ValueError("会话 ID 必须为 UUID")
+        try:
+            session = str(uuid.UUID(existing)) if existing else str(uuid.uuid4())
+        except ValueError:
+            raise ValueError("会话 ID 必须为 UUID") from None
+        task_id, stamp = str(uuid.uuid4()), now()
+        with self.store.connect() as db:
+            # One controller per session; concurrent writers corrupt continuity.
+            if db.execute("SELECT 1 FROM auto_tasks WHERE session_id=?", (session,)).fetchone():
+                raise ValueError("该会话已有自动续跑任务，请使用原任务")
+            db.execute("INSERT INTO auto_tasks(id,title,prompt,cwd,continuation,model,session_id,initialized,"
+                       "max_rounds,interval_seconds,budget_usd,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                       (task_id, title, prompt, str(cwd.resolve()), continuation, self.store.settings()["model"], session, int(bool(existing)),
+                        max_rounds, interval, budget, stamp, stamp))
+        return self.get(task_id)
+
+    def start(self, task_id, rounds=None):
+        if rounds is not None and (type(rounds) is not int or not 1 <= rounds <= 1000000):
+            raise ValueError("本次执行轮数须为 1–1000000 的整数")
+        with self.store.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT * FROM auto_tasks WHERE id=?", (task_id,)).fetchone()
+            if row is None:
+                raise ValueError("自动续跑任务不存在")
+            task = dict(row)
+            if task["status"] != "running":
+                if process_alive(task["child_pid"]):
+                    raise ValueError("本轮进程正在停止，请稍后继续")
+                count = rounds if rounds is not None else max(1, task["max_rounds"] - task["batch_start_round"])
+                db.execute("UPDATE auto_tasks SET status='running',error='',next_at=NULL,child_pid=NULL,"
+                           "batch_start_round=rounds,max_rounds=rounds+?,updated_at=? WHERE id=?", (count, now(), task_id))
+        return self.get(task_id)
+
+    def stop(self, task_id):
+        self.get(task_id)
+        self.update(task_id, status="paused", next_at=None)
+        return self.get(task_id)
+
+    def state_dir(self, task_id):
+        self.get(task_id)  # Never accept arbitrary paths from an API/CLI ID.
+        path = self.store.path.parent / "auto-state" / task_id
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+
+    def begin_turn(self, task_id):
+        turn_id = str(uuid.uuid4())
+        with self.store.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            task = db.execute("SELECT * FROM auto_tasks WHERE id=? AND status='running'", (task_id,)).fetchone()
+            if task is None:
+                return None
+            number = task["rounds"] + 1
+            db.execute("UPDATE auto_tasks SET rounds=?,updated_at=? WHERE id=?", (number, now(), task_id))
+            db.execute("INSERT INTO auto_turns(id,task_id,round,status,started_at) VALUES(?,?,?,'running',?)",
+                       (turn_id, task_id, number, now()))
+        return turn_id
+
+    def finish_turn(self, task_id, turn_id, result="", error="", cancelled=False, cost=None, log_path="", model=None, model_attempts=None):
+        task = self.get(task_id)
+        failures = task["failures"] + 1 if error else 0
+        delay = min(300, 15 * 2 ** min(failures - 1, 5)) if error else task["interval_seconds"]
+        with self.store.connect() as db:
+            db.execute("UPDATE auto_turns SET status=?,finished_at=?,result=?,error=?,cost_usd=?,log_path=? WHERE id=?",
+                       ("cancelled" if cancelled else "failed" if error else "completed", now(), result, error, cost, log_path, turn_id))
+            if model or model_attempts:
+                db.execute("UPDATE auto_turns SET model=?,model_attempts=? WHERE id=?",(model,json.dumps(model_attempts or [],ensure_ascii=False),turn_id))
+            # Keep stop requests authoritative if they race with completion.
+            db.execute("UPDATE auto_tasks SET failures=?,last_result=?,error=?,child_pid=NULL,next_at=?,updated_at=? WHERE id=?",
+                       (failures, result[-20000:], error, (dt.datetime.now(TZ) + dt.timedelta(seconds=delay)).isoformat(), now(), task_id))
+            if task["max_rounds"] and task["rounds"] >= task["max_rounds"]:
+                db.execute("UPDATE auto_tasks SET status='completed',next_at=NULL WHERE id=? AND status='running'", (task_id,))
+
+
+def tool_names(platform_name=None):
+    # Native Windows Claude registers PowerShell by default; Bash may only
+    # appear when CLAUDE_CODE_GIT_BASH_PATH is explicitly configured.
+    names = ["Bash", "Read", "Write", "Edit", "Glob", "Grep", "WebFetch", "WebSearch", "Skill", "TaskOutput", "TaskStop"]
+    if (platform_name or os.name) == "nt":
+        names.insert(1, "PowerShell")
+    return ",".join(names)
+
+
+def claude_command(task, cli):
+    selected = task.get("selected_model") or task["model"]
+    argv = [cli, "-p", "--output-format", "stream-json", "--verbose",
+            "--model", selected, "--permission-mode", "bypassPermissions",
+            "--tools", tool_names(),
+            "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
+            "--settings", json.dumps({"env": {"ANTHROPIC_MODEL": selected,
+                "ANTHROPIC_DEFAULT_SONNET_MODEL": selected, "ANTHROPIC_DEFAULT_OPUS_MODEL": selected,
+                "ANTHROPIC_DEFAULT_HAIKU_MODEL": selected, "CLAUDE_CODE_SUBAGENT_MODEL": selected}})]
+    # Zero is an explicit opt-out. Passing '--max-budget-usd 0' would instead
+    # stop immediately, so omit the CLI flag entirely for uncapped tasks.
+    if task["budget_usd"] > 0:
+        argv += ["--max-budget-usd", str(task["budget_usd"])]
+    argv += ["--resume" if task["initialized"] else "--session-id", task["session_id"]]
+    return argv
+
+
+def terminate_tree(proc):
+    if proc.poll() is not None:
+        return
+    if os.name == "nt":
+        subprocess.run(["taskkill.exe", "/PID", str(proc.pid), "/T", "/F"], capture_output=True, timeout=15,
+                       creationflags=subprocess.CREATE_NO_WINDOW)
+    else:
+        try:
+            os.killpg(proc.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+    try:
+        proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait(timeout=5)
+
+
+def execute_turn(manager, task, turn_id):
+    """Log all events, persist the init event, and allow stop even mid-turn."""
+    selected = task.get("selected_model") or task["model"]
+    env = claude_environment()
+    env.pop("CLAUDECODE", None)
+    env["ANTHROPIC_MODEL"] = selected
+    # Keep helper calls on the user's exact model too; never configure fallback.
+    for key in ("ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL", "CLAUDE_CODE_SUBAGENT_MODEL"):
+        env[key] = selected
+    argv = claude_command(task, claude_executable())
+    folder = manager.state_dir(task["id"])
+    output, errors = folder / (turn_id + ".jsonl"), folder / (turn_id + ".stderr")
+    prompt = turn_prompt(task)
+    if os.name == "nt":
+        python = Path(sys.executable)
+        if python.name.lower() == "pythonw.exe":
+            python = python.with_name("python.exe")
+        prompt += (
+            "\n[本轮运行环境] Windows 原生命令工具是 PowerShell；请使用当前实际提供的工具，"
+            "不要沿用历史轮次“没有命令工具”的结论。已有 Python 解释器绝对路径为 "
+            + str(python) + "；调用时可用 PowerShell 的 & 运算符，不依赖 python3 的应用商店别名。"
+            "这只是工具可用性说明，不增加训练、服务器实验、安装依赖或外部写操作的授权。"
+        )
+    final, proc, cancelled, offset = None, None, False, 0
+    with output.open("wb") as out, errors.open("wb") as err, output.open("r", encoding="utf-8") as reader:
+        try:
+            if manager.get(task["id"])["status"] != "running":
+                return {"cancelled": True, "log_path": str(output)}
+            proc = subprocess.Popen(argv, cwd=task["cwd"], env=env, stdin=subprocess.PIPE,
+                                    stdout=out, stderr=err, start_new_session=os.name != "nt",
+                                    creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
+            manager.update(task["id"], child_pid=proc.pid)
+            proc.stdin.write(prompt.encode("utf-8"))
+            proc.stdin.close()
+            while True:
+                exited = proc.poll() is not None
+                reader.seek(offset)
+                while True:
+                    line = reader.readline()
+                    if not line or not line.endswith("\n"):
+                        break
+                    offset = reader.tell()
+                    try:
+                        event = json.loads(line)
+                    except ValueError:
+                        continue
+                    sid = event.get("session_id")
+                    if sid and sid != task["session_id"]:
+                        raise RuntimeError("Claude 返回了不同的会话 ID，已停止本轮，未切换会话")
+                    if event.get("type") == "system" and event.get("subtype") == "init":
+                        manager.update(task["id"], initialized=1)
+                        if event.get("model") and event["model"] != selected:
+                            raise RuntimeError("Claude 实际模型与指定模型不一致：" + event["model"])
+                    if event.get("type") == "result":
+                        final = event
+                        manager.update(task["id"], initialized=1)
+                if exited:
+                    break
+                if manager.get(task["id"])["status"] != "running":
+                    cancelled = True
+                    break
+                time.sleep(0.5)
+        finally:
+            if proc is not None:
+                terminate_tree(proc)
+    if cancelled:
+        return {"cancelled": True, "log_path": str(output)}
+    if not final:
+        detail = errors.read_text(encoding="utf-8", errors="replace")[-2000:]
+        raise RuntimeError("Claude 未返回轮次结果：" + detail)
+    result = str(final.get("result") or "")
+    error = ""
+    if final.get("is_error") or final.get("subtype") != "success" or proc.returncode:
+        error = result or str(final.get("errors") or final.get("subtype") or "Claude 执行失败")
+    return {"result": result, "error": error, "cost": final.get("total_cost_usd"), "log_path": str(output)}
+
+
+def execute_with_fallback(manager, task, turn_id, executor=None):
+    """All fallback attempts belong to one round and the original Claude session."""
+    executor = executor or execute_turn
+    config = manager.store.settings()
+    policy = ModelFallback(manager.store)
+    chain = model_chain(config,task['model'])
+    attempts, spent, last = [], 0.0, None
+    candidates = policy.ready(chain)
+    if not candidates:
+        return {'error':'所有候选模型正在冷却，等待恢复','model_attempts':[]}
+    for index, model in enumerate(candidates):
+        current = manager.get(task['id'])
+        if current['status'] != 'running':
+            return {'cancelled':True,'cost':spent or None,'model_attempts':attempts}
+        budget = task['budget_usd']
+        if budget and round(budget-spent,6) < .01:
+            return {'error':'本轮累计预算已用完，停止模型降级','cost':spent,'model_attempts':attempts}
+        current['selected_model'] = model
+        current['budget_usd'] = round(budget-spent,6) if budget else 0
+        manager.update(task['id'],active_model=model)
+        log_id = turn_id if index==0 else turn_id+'-fallback-'+str(index+1)
+        try:
+            outcome = executor(manager,current,log_id)
+        except Exception as exc:
+            outcome = {'error':str(exc),'log_path':str(manager.state_dir(task['id'])/(log_id+'.jsonl'))}
+        cost = outcome.get('cost')
+        if isinstance(cost,(float,int)) and cost>=0:
+            spent += cost
+        attempt = {'model':model,'status':'cancelled' if outcome.get('cancelled') else 'failed' if outcome.get('error') else 'completed',
+                   'error':outcome.get('error',''),'cost_usd':cost,'log_path':outcome.get('log_path','')}
+        attempts.append(attempt)
+        last = {**outcome,'model':model,'model_attempts':attempts,'cost':spent if any(a['cost_usd'] is not None for a in attempts) else None}
+        # Persist even if the controller crashes while attempting the next model.
+        with manager.store.connect() as db:
+            db.execute('UPDATE auto_turns SET model=?,model_attempts=? WHERE id=?',(model,json.dumps(attempts,ensure_ascii=False),turn_id))
+        if outcome.get('cancelled'):
+            return last
+        if not outcome.get('error'):
+            policy.success(model)
+            return last
+        if not can_fallback(outcome['error']):
+            return last
+        attempt['cooldown_until'] = policy.defer(model,outcome['error'])
+    return last
+
+
+def run_loop(manager, task_id, executor=None):
+    folder = manager.state_dir(task_id)
+    try:
+        with execution_lock(folder):
+            if process_alive(manager.get(task_id)["child_pid"]):
+                return  # A controller crash must not overlap an orphaned Claude turn.
+            manager.update(task_id, worker_pid=os.getpid())
+            try:
+                # A process crash is visible in history; never reset the session.
+                with manager.store.connect() as db:
+                    db.execute("UPDATE auto_turns SET status='interrupted',finished_at=?,error='后台进程中断，沿用原会话恢复' WHERE task_id=? AND status='running'", (now(), task_id))
+                while True:
+                    task = manager.get(task_id)
+                    if task["status"] != "running":
+                        return
+                    if task["max_rounds"] and task["rounds"] >= task["max_rounds"]:
+                        manager.update(task_id, status="completed")
+                        return
+                    if task["next_at"] and parse_time(task["next_at"]) > dt.datetime.now(TZ):
+                        time.sleep(0.5)
+                        continue
+                    if executor is None:
+                        policy = ModelFallback(manager.store)
+                        chain = model_chain(manager.store.settings(),task['model'])
+                        if not policy.ready(chain):
+                            manager.update(task_id,next_at=policy.next_ready(chain),error='所有候选模型正在冷却，等待恢复')
+                            continue
+                    turn_id = manager.begin_turn(task_id)
+                    if turn_id is None:
+                        return
+                    task = manager.get(task_id)
+                    try:
+                        outcome = executor(manager, task, turn_id) if executor is not None else execute_with_fallback(manager, task, turn_id)
+                    except Exception as exc:
+                        outcome = {"error": str(exc), "log_path": str(folder / (turn_id + ".jsonl"))}
+                    manager.finish_turn(task_id, turn_id, **outcome)
+            finally:
+                manager.update(task_id, worker_pid=None, child_pid=None)
+    except RuntimeError as exc:
+        if str(exc) != "已有一轮检查正在执行":
+            raise
+
+
+def kick_auto(manager, task_id):
+    task = manager.get(task_id)
+    if task["status"] != "running" or process_alive(task["child_pid"]):
+        return None
+    # OS lock is the source of truth; PIDs may have been reused after a crash.
+    try:
+        with execution_lock(manager.state_dir(task_id)):
+            pass
+    except RuntimeError:
+        return None
+    env = os.environ | {"PYTHONIOENCODING": "utf-8", "REMINDER_DB": str(manager.store.path.resolve())}
+    with (manager.state_dir(task_id) / "worker.log").open("ab", buffering=0) as log:
+        flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0
+        proc = subprocess.Popen([sys.executable, str(BASE / "autocontinue.py"), task_id], cwd=str(BASE), env=env,
+                                stdin=subprocess.DEVNULL, stdout=log, stderr=log, creationflags=flags,
+                                start_new_session=os.name != "nt")
+    return proc.pid
+
+
+def kick_running(store):
+    manager = AutoContinue(store)
+    return [kick_auto(manager, t["id"]) for t in manager.snapshot()["tasks"] if t["status"] == "running"]

@@ -1,0 +1,35 @@
+# ---- 运行时数据：不入库 ----
+workbench/*.sqlite3
+workbench/*.sqlite3-*
+workbench/auto-state/
+workbench/backups/
+workbench/worker-state/
+workbench/runner.lock
+workbench/*.log
+workbench/*.jsonl
+workbench/context.md
+workbench/_claude.txt
+workbench/_codex.txt
+workbench/_table.csv
+workbench/_tasks.json
+workbench/last-output.json
+workbench/console-runtime.json
+workbench/notify-channel.json
+workbench/*.key
+workbench/assets/*.lnk
+
+companion/data/
+companion/runtime/
+companion/electron/
+companion/research/*.tgz
+
+# ---- Python ----
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# ---- 系统 ----
+.DS_Store
+Thumbs.db
+desktop.ini

@@ -1,0 +1,153 @@
+#fish *{box-sizing:border-box}
+#fish button,#fish a,#fish input,#fish textarea{font:inherit}
+#fish button,#fish a{touch-action:manipulation}
+#fish button{border:1px solid var(--line);background:white;color:#345b6b;border-radius:10px;padding:10px 14px;cursor:pointer}
+#fish button:hover{background:#edf7fa}
+#fish button:disabled{opacity:.55;cursor:wait}
+#fish a{color:var(--blue);text-decoration:none}
+#fish .brand{display:flex;gap:12px;align-items:center;color:inherit}
+#fish .brand b{font-size:19px}
+#fish .brand small{display:block;color:var(--muted);font-size:11px;margin-top:4px}
+#fish .avatar{font-size:29px;background:#e9f5fa;border-radius:15px;padding:8px}
+#fish .conversation{min-width:0;background:white;border:1px solid var(--line);border-radius:20px;overflow:hidden;display:flex;flex-direction:column;min-height:calc(100vh - 165px)}
+#fish .conversation-head{padding:26px 30px 21px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #f0f4f5}
+#fish .eyebrow{font-size:10px;color:#7195a5;letter-spacing:2px;margin:0 0 7px}
+#fish h1{font-size:25px;margin:0 0 8px;font-weight:600}
+#fish .conversation-head p:last-child{font-size:12px;color:var(--muted);margin:0}
+#fish .presence{font-size:11px;color:#6a9d8c;white-space:nowrap}
+#fish .messages{padding:25px 30px;overflow:auto;min-height:320px;max-height:calc(100vh - 425px);flex:1}
+#fish .welcome{text-align:center;padding:60px 0 35px;color:var(--muted);font-size:13px;line-height:1.9}
+#fish .welcome>span{font-size:44px}
+#fish .welcome h2{color:#3e6577;font-size:19px;font-weight:500}
+#fish .message{display:flex;flex-direction:column;margin:0 0 22px;max-width:90%}
+#fish .message.user{margin-left:auto;align-items:flex-end}
+#fish .message small{font-size:10px;color:#8b9ea7;margin-bottom:7px}
+#fish .message p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.9;font-size:13px;padding:13px 17px;border-radius:2px 15px 15px;background:#f0f6f8;color:#2c4a5b}
+#fish .message.user p{background:#e7f4f0;border-radius:15px 2px 15px 15px}
+#fish .message.pending p{color:var(--muted)}
+#fish #fish-chat-form{margin:10px 25px 0;border:1px solid #d8e6eb;border-radius:13px;padding:13px 15px}
+#fish textarea{width:100%;resize:vertical;border:0;background:transparent;outline:none;color:#294c60;line-height:1.7;font-size:13px}
+#fish .composer-foot{display:flex;align-items:center;justify-content:space-between;margin-top:7px}
+#fish .composer-foot small{font-size:10px;color:#95a5ae}
+#fish #fish-send,#fish #fish-memory-save,#fish #fish-exit-confirm{background:var(--blue);color:white;border-color:var(--blue)}
+#fish .chat-note{font-size:10px;text-align:center;color:#93a4ad;margin:13px 20px 18px}
+#fish .panel{background:white;border:1px solid var(--line);border-radius:16px;padding:22px;margin-bottom:18px}
+#fish .panel h2{font-size:14px;margin:0}
+#fish .panel-heading{display:flex;align-items:center;justify-content:space-between}
+#fish .panel-heading span{font-size:10px;color:#69a28e}
+#fish .panel-copy,#fish .muted{color:var(--muted);font-size:12px;line-height:1.85}
+#fish .events{max-height:330px;overflow:auto}
+#fish .event{display:block;border-top:1px solid #edf2f4;padding:13px 0;font-size:12px;line-height:1.7}
+#fish .event b{display:block;font-weight:500;color:#3b6679}
+#fish .event p{margin:6px 0;color:#758b96;white-space:pre-wrap;overflow-wrap:anywhere}
+#fish .event small{font-size:10px;color:#9aabb4}
+#fish .controls{display:flex;flex-direction:column;gap:13px}
+#fish .controls>div{display:flex;gap:7px}
+#fish .controls button{font-size:11px;flex:1}
+#fish .controls small{font-size:10px;line-height:1.8;color:#8d9fa9}
+#fish .quiet-button{border:0;color:#7f929d;background:transparent}
+#fish .error{margin:0 25px 8px;color:#ab594b;background:#fff3ef;border-radius:8px;padding:11px;font-size:12px;line-height:1.8;white-space:pre-wrap}
+#fish dialog{border:1px solid var(--line);border-radius:18px;padding:28px;width:min(530px,calc(100% - 30px));color:inherit;box-shadow:0 20px 80px #28475325}
+#fish dialog::backdrop{background:#18343c60;backdrop-filter:blur(3px)}
+#fish .dialog-head{display:flex;justify-content:space-between;align-items:center}
+#fish .dialog-head button{border:0;font-size:24px;color:#8098a3}
+#fish .dialog-head h2{font-size:20px;margin:0 0 20px}
+#fish dialog label{display:block;font-size:12px;margin:18px 0;color:#5b7988}
+#fish dialog input,#fish dialog textarea{display:block;width:100%;margin-top:9px;padding:10px;border:1px solid #dbe7eb;border-radius:8px;background:#fbfdfe;outline-color:#7bb9cd}
+#fish dialog p{font-size:12px;line-height:1.9}
+#fish .dialog-actions{display:flex;gap:12px;margin-top:25px;justify-content:flex-end}
+#fish .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}
+#fish :focus-visible{outline:2px solid #62a6bd;outline-offset:3px}
+@media(max-width:900px){#fish .conversation-head,#fish .messages{padding:23px}
+#fish .panel{padding:18px}
+}
+@media(max-width:700px){#fish .brand b{font-size:16px}
+#fish .brand small{font-size:9px}
+#fish .avatar{font-size:23px;padding:5px}
+#fish .conversation{min-height:680px}
+#fish .messages{max-height:480px;min-height:340px;padding:20px 17px}
+#fish .conversation-head{padding:20px 18px}
+#fish h1{font-size:22px}
+#fish .presence{font-size:9px}
+#fish #fish-chat-form{margin:8px 12px 0;padding:10px}
+#fish .composer-foot small{font-size:8px}
+#fish .composer-foot button{font-size:11px}
+#fish .chat-note{font-size:9px}
+#fish .message{max-width:95%}
+#fish aside{display:grid;grid-template-columns:1fr;gap:0}
+#fish .panel{padding:20px}
+#fish .controls>div{max-width:360px}
+#fish dialog{padding:22px}
+}
+
+#fish .fish-layout{display:grid;grid-template-columns:minmax(0,1fr) 280px;gap:20px;align-items:start}
+#fish .conversation{min-height:calc(100dvh - 206px)}
+#fish .conversation-title{font-size:23px;margin:0 0 8px;font-weight:600}
+#fish .conversation-head{gap:15px}
+#fish .fish-heading-actions{display:flex;align-items:center;gap:13px;flex-shrink:0}
+#fish .fish-heading-actions button{font-size:11px;padding:8px 12px}
+#fish .messages{max-height:calc(100dvh - 455px);min-height:280px}
+#fish .companion-aside{display:block}
+#fish dialog input{height:auto}
+#fish dialog textarea{min-height:120px}
+#fish .message p{white-space:pre-wrap}
+#fish .controls .quiet-button{background:transparent}
+.issue-archive{margin-bottom:18px;overflow:hidden}
+.issue-archive>summary{display:flex;align-items:center;gap:12px;padding:16px 20px;cursor:pointer;list-style:none;font-size:13px;font-weight:550}
+.issue-archive>summary::-webkit-details-marker{display:none}
+.issue-archive>summary small{margin-left:auto;color:var(--muted);font-size:11px;font-weight:400}
+.issue-archive>summary [data-icon]{color:var(--muted);transition:transform .15s}
+.issue-archive[open]>summary [data-icon]{transform:rotate(180deg)}
+.issue-archive .alert-row{border-top-color:var(--line)}
+.issue-archive .alert-row p{color:var(--muted);white-space:pre-wrap;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.issue-archive .alert-row>div{min-width:0}
+@media(max-width:1100px){#fish .fish-layout{grid-template-columns:minmax(0,1fr) 240px;gap:15px}#fish .conversation-head{align-items:flex-start;flex-direction:column}#fish .fish-heading-actions{width:100%;justify-content:space-between}}
+@media(max-width:900px){#fish .fish-layout{grid-template-columns:minmax(0,1fr)}#fish .companion-aside{display:grid;grid-template-columns:1fr 1fr;gap:15px}#fish .conversation{min-height:600px}#fish .messages{min-height:280px;max-height:420px}}
+@media(max-width:600px){#fish .companion-aside{display:block}#fish .conversation-head{padding:20px 18px}#fish .conversation{min-height:570px}#fish .messages{padding:20px 17px}#fish .conversation-title{font-size:21px}.issue-archive>summary{flex-wrap:wrap;gap:8px;padding:15px}.issue-archive>summary small{order:3;width:100%;margin:0}.issue-archive>summary [data-icon]{margin-left:auto}.issue-archive .alert-row{padding:13px 15px}}
+
+/* Chat bubbles own their typography; block Markdown stays inside one bubble. */
+#fish .fish-identity{display:flex;align-items:center;gap:14px;min-width:0}
+#fish .fish-head-avatar{border-radius:17px;flex-shrink:0}
+#fish .fish-welcome-avatar{border-radius:23px;margin-bottom:3px}
+#fish .message{flex-direction:row;gap:10px;align-items:flex-start;max-width:94%}
+#fish .message-avatar{border-radius:12px;flex:0 0 34px;margin-top:15px}
+#fish .message-content{min-width:0;max-width:100%}
+#fish .message-content>small{display:block;margin-bottom:6px}
+#fish .message.user{justify-content:flex-end;max-width:88%}
+#fish .message.user .message-content>small{text-align:right}
+#fish .message-body{background:#f0f2fa;color:var(--ink);padding:14px 18px;border-radius:3px 16px 16px;line-height:1.85;font-size:13px;overflow-wrap:anywhere;white-space:pre-wrap;min-width:0}
+#fish .message.user .message-body{background:#e6eafa;border-radius:16px 3px 16px 16px}
+#fish .message.pending .message-body{color:var(--muted)}
+#fish .message.pending .message-body::after{content:' ···';letter-spacing:3px}
+#fish .message.failed .message-body::after{content:'发送未确认';display:block;font-size:10px;color:#a65348;margin-top:8px}
+#fish .markdown-body{white-space:normal}
+#fish .message .markdown-body p{background:transparent;border-radius:0;color:inherit;font:inherit;line-height:inherit;padding:0;margin:0 0 .8em;white-space:normal}
+#fish .markdown-body>:first-child{margin-top:0}
+#fish .markdown-body>:last-child,#fish .message .markdown-body p:last-child{margin-bottom:0}
+#fish .markdown-body h1,#fish .markdown-body h2,#fish .markdown-body h3,#fish .markdown-body h4,#fish .markdown-body h5,#fish .markdown-body h6{font-size:1.1em;line-height:1.55;margin:1.05em 0 .5em;font-weight:650;letter-spacing:0}
+#fish .markdown-body h1{font-size:1.35em}#fish .markdown-body h2{font-size:1.2em}
+#fish .markdown-body ul,#fish .markdown-body ol{padding-left:1.65em;margin:.6em 0 .85em}
+#fish .markdown-body li{margin:.25em 0;padding-left:.15em}
+#fish .message .markdown-body li p{margin:.3em 0}
+#fish .markdown-body strong{font-weight:650}
+#fish .markdown-body blockquote{border-left:3px solid #b1bde3;margin:.8em 0;padding:.3em .9em;color:#66748d}
+#fish .markdown-body code{font-family:Consolas,ui-monospace,monospace;font-size:.91em;background:#586bb112;padding:.15em .35em;border-radius:4px;white-space:break-spaces}
+#fish .markdown-body pre{max-width:100%;overflow:auto;padding:12px 14px;background:#e5e9f5;border:1px solid #d8dfef;border-radius:9px;white-space:pre;line-height:1.65}
+#fish .markdown-body pre code{background:none;padding:0;white-space:pre;overflow-wrap:normal}
+#fish .markdown-body a{color:var(--accent-strong);text-decoration:underline;text-underline-offset:3px}
+#fish .markdown-body hr{border:0;border-top:1px solid #d4dcec;margin:1em 0}
+#fish .markdown-table{overflow-x:auto;max-width:100%;margin:.8em 0}
+#fish .markdown-body table{border-collapse:collapse;font-size:12px;width:max-content;min-width:100%}
+#fish .markdown-body th,#fish .markdown-body td{border:1px solid #d4dcec;padding:7px 11px;vertical-align:top;white-space:normal}
+#fish .markdown-body th{font-weight:600;background:#e5eaf7}
+#fish .markdown-body input[type=checkbox]{width:auto;height:auto;margin-right:6px;accent-color:var(--accent)}
+#fish .error details{margin-top:8px}#fish .error summary{cursor:pointer}#fish .error details p{white-space:pre-wrap;overflow-wrap:anywhere}
+@media(max-width:600px){#fish .message{max-width:100%;gap:8px}#fish .message-avatar{width:29px;height:29px;flex-basis:29px;border-radius:10px}#fish .message.assistant .message-content{max-width:calc(100% - 37px)}#fish .message.user{max-width:92%}#fish .message-body{padding:11px 13px;font-size:13px}#fish .fish-head-avatar{width:42px;height:42px;border-radius:14px}#fish .fish-identity{gap:11px}}
+
+/* Use the original DSH-PET portrait without redrawing the character. */
+#fish .fish-head-avatar,#fish .fish-welcome-avatar,#fish .message-avatar{object-fit:contain;background:#edf0fb;border:1px solid #dfe5f4}
+
+/* Readable conversation text on desktop and mobile. */
+#fish .message p,#fish .message .message-body{font-size:16px;line-height:1.85}
+#fish textarea{font-size:16px;min-height:88px}
+#fish .conversation{min-height:calc(100dvh - 170px)}

@@ -1,0 +1,73 @@
+/* Shared palette for the workbench and its fish companion. */
+:root {
+  --accent: #586bb1;
+  --accent-strong: #455899;
+  --accent-soft: #e9edfa;
+  --accent-tint: #f2f4fc;
+  --bg: #f7f8fd;
+  --surface: #fff;
+  --ink: #29344e;
+  --muted: #6e7b94;
+  --line: #e3e8f3;
+  --green: var(--accent);
+  --blue: var(--accent);
+  --pale: var(--accent-soft);
+  --radius: 17px;
+  font-family: "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+  color: var(--ink);
+  background: var(--bg);
+  accent-color: var(--accent);
+}
+body { background: var(--bg); color: var(--ink); font-family: inherit; }
+::selection { background: #dce3fb; color: var(--ink); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+input:focus, select:focus, textarea:focus {
+  outline: 3px solid #586bb11c; outline-offset: 1px; border-color: #94a2d3;
+}
+.workbench-page .sidebar { background: #f0f2fb; border-color: var(--line); }
+.workbench-page .nav { color: var(--muted); }
+.workbench-page .nav:hover { background: #e8ecf8; }
+.workbench-page .nav.active { color: var(--accent-strong); background: #e0e6f9; }
+.workbench-page .nav-label, .workbench-page .sidebar-footer { color: var(--muted); }
+.workbench-page .sidebar-footer, .workbench-page .topbar { border-color: var(--line); }
+.workbench-page #breadcrumb { color: var(--ink); }
+.workbench-page .button.primary { background: var(--accent); }
+.workbench-page .button.primary:hover { background: var(--accent-strong); }
+.workbench-page .button.secondary { color: #52617f; border-color: var(--line); }
+.workbench-page .button.secondary:hover { background: var(--accent-tint); }
+.workbench-page .panel { border: 1px solid var(--line); }
+.workbench-page .metric-card { background: #eef1fa; }
+.workbench-page .metric-card:hover { background: #e8edf9; border-color: #d6def1; }
+.workbench-page .metric-blue { --metric-color: #5979bb; }
+.workbench-page .metric-violet { --metric-color: #8b70b7; }
+.workbench-page .metric-label, .workbench-page .metric-foot { color: var(--muted); }
+.workbench-page .chart-summary > strong { color: var(--ink); }
+.workbench-page .legend-ai, .workbench-page .bar-ai { background: #8b80bf; }
+.workbench-page .legend-scheduled, .workbench-page .bar-scheduled { background: #7b9ad2; }
+.workbench-page .bar-value, .workbench-page .batch-number { color: var(--accent); }
+.workbench-page .scan-icon, .workbench-page .scan-row .badge { background: var(--accent-soft); color: var(--accent); }
+.workbench-page progress::-webkit-progress-value { background: var(--accent); }
+.workbench-page progress::-moz-progress-bar { background: var(--accent); }
+.workbench-page .section-tabs .selected, .workbench-page .tabs .active { color: var(--accent-strong); }
+.workbench-page .timing-chip.selected { background: var(--accent-tint); border-color: #b5c1e5; }
+.workbench-page .feature-icon.green { color: var(--accent); background: var(--accent-soft); }
+.workbench-page .toast:not(.error) { color: var(--accent-strong); background: #f4f6fef5; border-color: #d7dff3; }
+#fish button { color: #52617f; }
+#fish button:hover { background: var(--accent-tint); }
+#fish #fish-send, #fish #fish-memory-save, #fish #fish-exit-confirm { background: var(--accent); color: #fff; border-color: var(--accent); }
+#fish #fish-send:hover, #fish #fish-memory-save:hover, #fish #fish-exit-confirm:hover { background: var(--accent-strong); }
+#fish .avatar { background: var(--accent-soft); }
+#fish .conversation-head, #fish .event { border-color: var(--line); }
+#fish .eyebrow, #fish .event b, #fish .welcome h2 { color: var(--accent); }
+#fish .message p { color: var(--ink); background: #f0f2fa; }
+#fish .message.user p { background: #e6eafa; }
+#fish .message small, #fish .event p, #fish .event small,
+#fish .chat-note, #fish .composer-foot small, #fish .controls small { color: var(--muted); }
+#fish #fish-chat-form { border-color: #d3dcef; }
+#fish #fish-chat-form:focus-within { border-color: #94a2d3; box-shadow: 0 0 0 3px #586bb114; }
+#fish #fish-message { color: var(--ink); outline: none; }
+#fish dialog label { color: #52617f; }
+#fish dialog input, #fish dialog textarea { background: #fafbff; border-color: var(--line); color: var(--ink); }
+#fish dialog { box-shadow: 0 20px 80px #29344e25; }
+#fish dialog::backdrop { background: #29344e60; }
+/* Green, amber and red still describe successful, pending and failed states. */

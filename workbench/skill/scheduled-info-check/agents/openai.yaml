@@ -1,0 +1,6 @@
+interface:
+  display_name: "定时查询并汇报"
+  short_description: "把明确的信息查询登记为即时或定时任务，完成后发送飞书结果通知"
+  default_prompt: "使用 $scheduled-info-check 登记我要求的信息查询任务，并在执行完成后把结果发给我。"
+policy:
+  allow_implicit_invocation: true

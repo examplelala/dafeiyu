@@ -1,0 +1,255 @@
+"""SQLite persistence and atomic queue operations; no model/network dependencies."""
+import datetime as dt
+import json
+import uuid
+
+from .settings import TZ, now, parse_time
+
+
+def cancel_item_tasks(db, item_id, stamp):
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE name='work_tasks'").fetchone():
+        return
+    db.execute("UPDATE work_tasks SET status='cancelled',version=version+1,updated_at=? "
+               "WHERE item_id=? AND status IN ('pending','ready','running','retry','paused')", (stamp, item_id))
+    db.execute("UPDATE work_notifications SET status='cancelled',updated_at=? WHERE task_id IN "
+               "(SELECT id FROM work_tasks WHERE item_id=?) AND status IN ('pending','retry')", (stamp, item_id))
+
+
+def defer_item_tasks(db, item_id, stamp, not_before=None, reopen=False):
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE name='work_tasks'").fetchone():
+        return
+    for row in db.execute("SELECT * FROM work_tasks WHERE item_id=? AND status IN ('pending','ready','running','retry','paused')", (item_id,)).fetchall():
+        due = max(row["requested_for"], not_before or stamp)
+        expiry = (parse_time(due) + dt.timedelta(hours=24)).isoformat(timespec="seconds")
+        db.execute("UPDATE work_tasks SET status=?,execute_at=?,expires_at=?,version=version+1,updated_at=? WHERE id=?",
+                   ("pending" if not_before or reopen else "paused", due, expiry, stamp, row["id"]))
+    db.execute("UPDATE work_notifications SET status='cancelled',updated_at=? WHERE task_id IN "
+               "(SELECT id FROM work_tasks WHERE item_id=?) AND status IN ('pending','retry')", (stamp, item_id))
+
+
+class TaskRepository:
+    def __init__(self, store):
+        self.store = store
+        with store.connect() as db:
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS task_schedules (
+                    id TEXT PRIMARY KEY,title TEXT NOT NULL,action TEXT NOT NULL,params TEXT NOT NULL,
+                    next_at TEXT NOT NULL,daily_hour INTEGER NOT NULL,enabled INTEGER NOT NULL DEFAULT 1);
+                CREATE TABLE IF NOT EXISTS work_tasks (
+                    id TEXT PRIMARY KEY,request_key TEXT UNIQUE,request_hash TEXT NOT NULL,
+                    title TEXT NOT NULL,action TEXT NOT NULL,params TEXT NOT NULL,
+                    execute_at TEXT NOT NULL,requested_for TEXT NOT NULL,expires_at TEXT NOT NULL,
+                    status TEXT NOT NULL,notify INTEGER NOT NULL,item_id TEXT REFERENCES items(item_id),
+                    origin TEXT NOT NULL,max_attempts INTEGER NOT NULL,attempts INTEGER NOT NULL DEFAULT 0,
+                    version INTEGER NOT NULL DEFAULT 1,lease_until TEXT,claim_token TEXT,
+                    result TEXT NOT NULL DEFAULT '{}',error TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS work_runs (
+                    id TEXT PRIMARY KEY,task_id TEXT NOT NULL REFERENCES work_tasks(id),
+                    claim_token TEXT NOT NULL,status TEXT NOT NULL,started_at TEXT NOT NULL,
+                    finished_at TEXT,result TEXT NOT NULL DEFAULT '{}',error TEXT NOT NULL DEFAULT '',cost_usd REAL,
+                    raw_output TEXT NOT NULL DEFAULT '');
+                CREATE TABLE IF NOT EXISTS work_notifications (
+                    id TEXT PRIMARY KEY,task_id TEXT NOT NULL REFERENCES work_tasks(id),
+                    run_id TEXT REFERENCES work_runs(id),dedup_key TEXT UNIQUE NOT NULL,
+                    text TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'pending',available_at TEXT NOT NULL,
+                    attempts INTEGER NOT NULL DEFAULT 0,recipient TEXT,message_id TEXT,
+                    lease_until TEXT,error TEXT NOT NULL DEFAULT '',created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
+                CREATE INDEX IF NOT EXISTS idx_work_due ON work_tasks(status,execute_at);
+                CREATE INDEX IF NOT EXISTS idx_notifications_due ON work_notifications(status,available_at);
+            """)
+            columns = {r["name"] for r in db.execute("PRAGMA table_info(work_runs)")}
+            if "raw_output" not in columns:
+                db.execute("ALTER TABLE work_runs ADD COLUMN raw_output TEXT NOT NULL DEFAULT ''")
+
+    @staticmethod
+    def decode(row):
+        if row is None:
+            return None
+        row = dict(row)
+        for key in ("params", "result"):
+            if key in row:
+                row[key] = json.loads(row[key])
+        return row
+
+    def get(self, task_id):
+        with self.store.connect() as db:
+            return self.decode(db.execute("SELECT * FROM work_tasks WHERE id=?", (task_id,)).fetchone())
+
+    def find_request(self, request_key):
+        with self.store.connect() as db:
+            return self.decode(db.execute("SELECT * FROM work_tasks WHERE request_key=?", (request_key,)).fetchone())
+
+    def rows(self, table, limit=200):
+        if table not in ("work_tasks", "work_runs", "work_notifications", "task_schedules"):
+            raise ValueError("未知任务表")
+        order = "next_at" if table == "task_schedules" else "started_at" if table == "work_runs" else "created_at"
+        with self.store.connect() as db:
+            rows = [self.decode(r) for r in db.execute(f"SELECT * FROM {table} ORDER BY {order} DESC LIMIT ?", (limit,))]
+            for row in rows:
+                row.pop("raw_output", None)
+            return rows
+
+    def insert(self, spec, fingerprint, origin):
+        with self.store.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if spec["request_key"]:
+                previous = db.execute("SELECT * FROM work_tasks WHERE request_key=?", (spec["request_key"],)).fetchone()
+                if previous:
+                    if previous["request_hash"] != fingerprint:
+                        raise ValueError("同一请求键不能用于不同任务")
+                    return self.decode(previous)
+            if spec["item_id"]:
+                item = db.execute("SELECT status FROM items WHERE item_id=?", (spec["item_id"],)).fetchone()
+                if not item or item["status"] not in ("open", "deferred"):
+                    raise ValueError("关联事项不存在、已完成或已取消")
+            task_id, stamp = str(uuid.uuid4()), now()
+            state = "ready" if spec["ready"] else "pending"
+            db.execute("INSERT INTO work_tasks(id,request_key,request_hash,title,action,params,execute_at,requested_for,expires_at,status,notify,item_id,origin,max_attempts,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                       (task_id, spec["request_key"], fingerprint, spec["title"], spec["action"], json.dumps(spec["params"], ensure_ascii=False),
+                        spec["execute_at"], spec["execute_at"], spec["expires_at"], state, spec["notify"], spec["item_id"], origin,
+                        spec["max_attempts"], stamp, stamp))
+            return self.decode(db.execute("SELECT * FROM work_tasks WHERE id=?", (task_id,)).fetchone())
+
+    def dispatch_due(self, stamp):
+        """Only make eligible due work ready; never execute actions or send."""
+        value = stamp.isoformat(timespec="seconds")
+        with self.store.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            changed = db.execute("UPDATE work_tasks SET status='ready',updated_at=? WHERE status IN ('pending','retry') "
+                                 "AND execute_at<=? AND (item_id IS NULL OR item_id IN (SELECT item_id FROM items WHERE status='open'))", (value, value))
+            return changed.rowcount
+
+    def seed_scan_schedule(self, stamp=None):
+        stamp = stamp or dt.datetime.now(TZ)
+        due = stamp.replace(hour=3, minute=0, second=0, microsecond=0)
+        if due <= stamp:
+            due += dt.timedelta(days=1)
+        with self.store.connect() as db:
+            db.execute("INSERT OR IGNORE INTO task_schedules(id,title,action,params,next_at,daily_hour) VALUES('nightly-scan','每日开放事项检查','scan','{\"apply\":true}',?,3)", (due.isoformat(),))
+
+    def materialize_schedules(self, stamp):
+        value = stamp.isoformat(timespec="seconds")
+        count = 0
+        with self.store.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            for row in db.execute("SELECT * FROM task_schedules WHERE enabled=1 AND next_at<=?", (value,)).fetchall():
+                # Coalesce missed daily occurrences into one check on recovery.
+                latest = stamp.replace(hour=row["daily_hour"], minute=0, second=0, microsecond=0)
+                if latest > stamp:
+                    latest -= dt.timedelta(days=1)
+                key = row["id"] + ":" + latest.date().isoformat()
+                task_id = str(uuid.uuid4())
+                db.execute("INSERT OR IGNORE INTO work_tasks(id,request_key,request_hash,title,action,params,execute_at,requested_for,expires_at,status,notify,origin,max_attempts,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,'pending',0,'schedule',1,?,?)",
+                           (task_id, key, key, row["title"], row["action"], row["params"], value, latest.isoformat(),
+                            (stamp + dt.timedelta(hours=24)).isoformat(), value, value))
+                next_at = latest + dt.timedelta(days=1)
+                db.execute("UPDATE task_schedules SET next_at=? WHERE id=?", (next_at.isoformat(), row["id"]))
+                count += 1
+        return count
+
+    def claim(self, stamp, task_id=None):
+        self.recover_stale(stamp)
+        value = stamp.isoformat(timespec="seconds")
+        with self.store.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            # Queries are read-only. A lost worker may safely repeat collection;
+            # an outbox is created only by the valid final claim token.
+            query = ("SELECT * FROM work_tasks WHERE status='ready' AND "
+                     "(item_id IS NULL OR item_id IN (SELECT item_id FROM items WHERE status='open')) ")
+            if task_id:
+                query += "AND id=? "
+            query += "ORDER BY execute_at LIMIT 1"
+            row = db.execute(query, (task_id,) if task_id else ()).fetchone()
+            if not row:
+                return None
+            token, run_id = str(uuid.uuid4()), str(uuid.uuid4())
+            lease = (stamp + dt.timedelta(minutes=45)).isoformat(timespec="seconds")
+            db.execute("UPDATE work_tasks SET status='running',claim_token=?,lease_until=?,attempts=attempts+1,updated_at=? WHERE id=?", (token, lease, value, row["id"]))
+            db.execute("INSERT INTO work_runs(id,task_id,claim_token,status,started_at) VALUES(?,?,?,'running',?)", (run_id, row["id"], token, value))
+            task = self.decode(db.execute("SELECT * FROM work_tasks WHERE id=?", (row["id"],)).fetchone())
+            task["run_id"] = run_id
+            return task
+
+    def cancel(self, task_id, stamp):
+        with self.store.connect() as db:
+            db.execute("UPDATE work_tasks SET status='cancelled',version=version+1,updated_at=? WHERE id=? AND status IN ('pending','ready','retry','running','paused')", (stamp, task_id))
+            db.execute("UPDATE work_notifications SET status='cancelled',updated_at=? WHERE task_id=? AND status IN ('pending','retry')", (stamp, task_id))
+        return self.get(task_id)
+
+    def has_ready(self):
+        with self.store.connect() as db:
+            return bool(db.execute("SELECT 1 FROM work_tasks WHERE status='ready' UNION ALL SELECT 1 FROM work_notifications WHERE status IN ('pending','retry') AND available_at<=? LIMIT 1", (now(),)).fetchone())
+
+    def recover_stale(self, stamp):
+        value = stamp.isoformat(timespec="seconds")
+        with self.store.connect() as db:
+            for row in db.execute("SELECT r.result FROM work_runs r JOIN work_tasks t ON r.task_id=t.id WHERE r.status='running' AND t.status='running' AND t.lease_until<?", (value,)).fetchall():
+                legacy = json.loads(row["result"]).get("legacy_run_id")
+                if legacy:
+                    db.execute("UPDATE runs SET status='interrupted',finished_at=?,error='执行进程中断' WHERE id=? AND status='running'", (value, legacy))
+            db.execute("UPDATE work_runs SET status='interrupted',finished_at=?,error='执行进程中断，等待安全重试' WHERE status='running' AND task_id IN (SELECT id FROM work_tasks WHERE status='running' AND lease_until<?)", (value, value))
+            db.execute("UPDATE work_tasks SET status='ready',claim_token=NULL,updated_at=? WHERE status='running' AND lease_until<?", (value, value))
+            db.execute("UPDATE work_notifications SET status='unknown',error='发送进程中断，结果待核对',updated_at=? WHERE status='sending' AND lease_until<?", (value, value))
+
+    def finish(self, task, result, status, text=None, retry_at=None, stamp=None):
+        stamp = (stamp or dt.datetime.now(TZ)).isoformat(timespec="seconds")
+        payload = json.dumps(result.payload, ensure_ascii=False)
+        with self.store.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            current = db.execute("SELECT * FROM work_tasks WHERE id=?", (task["id"],)).fetchone()
+            valid = (current and current["status"] == "running" and current["claim_token"] == task["claim_token"]
+                     and current["version"] == task["version"])
+            if valid and current["item_id"]:
+                item = db.execute("SELECT status FROM items WHERE item_id=?", (current["item_id"],)).fetchone()
+                valid = bool(item and item["status"] == "open")
+            recorded_status = status if valid else "cancelled"
+            db.execute("UPDATE work_runs SET status=?,finished_at=?,result=?,error=?,cost_usd=?,raw_output=? WHERE id=?",
+                       (recorded_status, stamp, payload, result.error, result.cost_usd, result.raw_output, task["run_id"]))
+            if not valid:
+                if current and current["status"] == "running" and current["claim_token"] == task["claim_token"]:
+                    db.execute("UPDATE work_tasks SET status='cancelled',updated_at=? WHERE id=?", (stamp, task["id"]))
+                return {"status": "cancelled", "notification_id": None}
+            db.execute("UPDATE work_tasks SET status=?,result=?,error=?,execute_at=?,claim_token=NULL,lease_until=NULL,updated_at=? WHERE id=?",
+                       (status, payload, result.error, retry_at or current["execute_at"], stamp, task["id"]))
+            notification_id = None
+            if text and status != "retry":
+                key = str(uuid.uuid5(uuid.NAMESPACE_URL, "task-result:" + task["id"]))
+                notification_id = str(uuid.uuid4())
+                db.execute("INSERT OR IGNORE INTO work_notifications(id,task_id,run_id,dedup_key,text,available_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)",
+                           (notification_id, task["id"], task["run_id"], key, text, stamp, stamp, stamp))
+            return {"status": status, "notification_id": notification_id}
+
+    def claim_notification(self, stamp):
+        value = stamp.isoformat(timespec="seconds")
+        with self.store.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            # An interrupted send may already have reached Feishu. Keep it for
+            # review rather than blindly sending it again after a long outage.
+            db.execute("UPDATE work_notifications SET status='unknown',error='发送进程中断，结果待核对',updated_at=? WHERE status='sending' AND lease_until<?", (value, value))
+            db.execute("UPDATE work_notifications SET status='cancelled',updated_at=? WHERE status IN ('pending','retry') AND task_id IN "
+                       "(SELECT t.id FROM work_tasks t LEFT JOIN items i ON t.item_id=i.item_id WHERE t.status='cancelled' OR (t.item_id IS NOT NULL AND i.status!='open'))", (value,))
+            row = db.execute("SELECT * FROM work_notifications WHERE status IN ('pending','retry') AND available_at<=? ORDER BY available_at LIMIT 1", (value,)).fetchone()
+            if not row:
+                return None
+            db.execute("UPDATE work_notifications SET status='sending',attempts=attempts+1,lease_until=?,updated_at=? WHERE id=?",
+                       ((stamp + dt.timedelta(minutes=5)).isoformat(), value, row["id"]))
+            return dict(db.execute("SELECT * FROM work_notifications WHERE id=?", (row["id"],)).fetchone())
+
+    def notification_state(self, row, status, error="", recipient=None, message_id=None, retry_at=None):
+        with self.store.connect() as db:
+            db.execute("UPDATE work_notifications SET status=?,error=?,recipient=COALESCE(?,recipient),message_id=COALESCE(?,message_id),available_at=COALESCE(?,available_at),lease_until=NULL,updated_at=? WHERE id=?",
+                       (status, error, recipient, message_id, retry_at, now(), row["id"]))
+
+    def pin_recipient(self, row, recipient):
+        with self.store.connect() as db:
+            db.execute("UPDATE work_notifications SET recipient=? WHERE id=? AND recipient IS NULL", (recipient, row["id"]))
+
+    def counts(self):
+        with self.store.connect() as db:
+            return {"queued": db.execute("SELECT count(*) FROM work_tasks WHERE status IN ('pending','ready','retry','running')").fetchone()[0],
+                    "notification_errors": db.execute("SELECT count(*) FROM work_notifications WHERE status IN ('retry','failed','unknown')").fetchone()[0]}
+
+    def run_context(self, run_id, context):
+        with self.store.connect() as db:
+            db.execute("UPDATE work_runs SET result=? WHERE id=? AND status='running'", (json.dumps(context), run_id))

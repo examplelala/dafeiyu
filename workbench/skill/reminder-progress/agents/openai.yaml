@@ -1,0 +1,6 @@
+interface:
+  display_name: "提醒事项进展"
+  short_description: "将明确的完成、取消、改期和部分进展同步到事项台账及关联提醒"
+  default_prompt: "使用 $reminder-progress 同步我刚刚反馈的事项进展，并检查关联提醒的处理结果。"
+policy:
+  allow_implicit_invocation: true

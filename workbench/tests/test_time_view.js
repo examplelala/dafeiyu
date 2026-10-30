@@ -1,0 +1,13 @@
+const assert=require('node:assert/strict');
+const clock=require('../static/time-view.js');
+const now=Date.parse('2026-10-28T20:00:00+08:00');
+assert.equal(clock.item({deadline:'2026-10-29T09:00:00+08:00',status:'completed'},now).phase,'future');
+assert.equal(clock.item({deadline:'2026-10-26T09:00:00+08:00',status:'open'},now).phase,'elapsed');
+assert.equal(clock.item({deadline:null,status:'open'},now).label,'时间待明确');
+assert.equal(clock.item({deadline:'invalid'},now).at,null);
+assert.equal(clock.reminder({notify_at:'2026-10-28T09:00:00+08:00',status:'scheduled'},now).label,'已到提醒时间');
+assert.notEqual(clock.reminder({notify_at:'2026-10-28T09:00:00+08:00',status:'scheduled'},now).label,'已发送');
+assert.equal(clock.reminder({notify_at:'2026-10-29T09:00:00+08:00',status:'failed'},now).phase,'issue');
+assert.deepEqual(clock.counts([{deadline:null},{deadline:'2026-10-29T09:00:00+08:00'},{deadline:'2026-10-26T09:00:00+08:00'}],now),{future:1,elapsed:1,undated:1});
+assert.equal(clock.relative('2026-10-29T09:00:00+08:00',now),'还有 13小时');
+console.log('Time semantics: passed (no completion or delivery inferred from elapsed time).');
