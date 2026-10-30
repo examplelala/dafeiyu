@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
   把大肥鱼的 Windows 入口（计划任务 + 快捷方式）从旧目录改到 F:\dafeiyu。
   默认只预演；加 -Apply 才写入。改计划任务需要管理员 PowerShell。
