@@ -186,7 +186,7 @@ class TestTaskEngine(unittest.TestCase):
 
     def test_failed_legacy_scan_preserves_run_reference(self):
         registry = ExecutorRegistry({"scan": FakeExecutor(ExecutionResult(False, error="读取失败"))})
-        task = self.service.create({"title": "扫描失败", "action": "scan", "apply": False}, internal=True)
+        task = self.service.create({"title": "扫描失败", "action": "scan", "apply": False, "max_attempts": 1}, internal=True)
         Worker(self.repo, self.service, registry, self.clock).run_ready()
         finished = self.repo.get(task["id"])
         self.assertEqual(finished["status"], "failed")

@@ -89,10 +89,10 @@ def request_for(item):
     if item["kind"] == "remind":
         return {"title": item["title"], "action": "notify", "text": item["text"],
                 "execute_at": item["at"], "notify": True, "max_attempts": 1,
-                "request_key": key}
+                "item_id": item.get("item_id"), "request_key": key}
     return {"title": item["title"], "action": "query", "question": item["question"],
             "sources": item["sources"], "execute_at": item["at"], "notify": True,
-            "max_attempts": 2, "request_key": key}
+            "max_attempts": 2, "item_id": item.get("item_id"), "request_key": key}
 
 
 def create(service, items, config, stamp, limit=MAX_PER_RUN):
@@ -101,6 +101,10 @@ def create(service, items, config, stamp, limit=MAX_PER_RUN):
     created = []
     for item in accepted:
         try:
+            action = "notify" if item["kind"] == "remind" else "query"
+            if item.get("item_id") and service.repository.find_open_task(item["item_id"], action, item["at"][:10]):
+                skipped.append({"at": item["at"], "reason": "同一天已有同类安排"})
+                continue
             task = service.create(request_for(item), origin="scan", internal=True)
             created.append({"task_id": task["id"], "kind": item["kind"],
                             "at": item["at"], "title": item["title"],

@@ -8,6 +8,20 @@ from .fish_link import fish_notification
 from .settings import TZ, now, parse_time, validate_settings
 
 
+def retry_delay(task, result):
+    """How long to wait before retrying, or None when this attempt is final.
+
+    Scans get one delayed retry even when the executor reports a non-retryable
+    failure: a gateway that was not up at 03:00 is exactly the case we must not
+    lose a whole day over.
+    """
+    if result.ok or task["attempts"] >= task["max_attempts"]:
+        return None
+    if not (result.retryable or task["action"] == "scan"):
+        return None
+    return dt.timedelta(minutes=30) if task["action"] == "scan" else dt.timedelta(minutes=1)
+
+
 class TaskService:
     def __init__(self, repository, clock=None):
         self.repository = repository
@@ -107,9 +121,9 @@ class TaskService:
                 self.store.finish_run(params["legacy_run_id"], "cancelled", {}, result.sources, "任务已取消或执行版本已失效")
                 return self.repository.finish(task, result, "cancelled", stamp=self.clock())
             result = self._apply_scan(params, result)
-        retry = not result.ok and result.retryable and task["attempts"] < task["max_attempts"]
-        if retry:
-            return self.repository.finish(task, result, "retry", retry_at=(self.clock() + dt.timedelta(minutes=1)).isoformat(timespec="seconds"), stamp=self.clock())
+        delay = retry_delay(task, result)
+        if delay is not None:
+            return self.repository.finish(task, result, "retry", retry_at=(self.clock() + delay).isoformat(timespec="seconds"), stamp=self.clock())
         status = "completed" if result.ok else "expired" if result.payload.get("status") == "expired" else "failed"
         text = None
         if task["notify"]:

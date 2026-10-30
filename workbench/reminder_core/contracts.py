@@ -72,7 +72,7 @@ def task_request(data, stamp=None, internal=False):
         raise ValueError("notify 必须为布尔值")
     if action == "notify" and not notify:
         raise ValueError("通知任务必须启用发送")
-    attempts = data.get("max_attempts", 2 if action == "query" else 1)
+    attempts = data.get("max_attempts", 2 if action in ("query", "scan") else 1)
     if type(attempts) is not int or not 1 <= attempts <= 3:
         raise ValueError("重试次数应为 1–3")
     params = {}

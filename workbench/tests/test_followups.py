@@ -86,6 +86,28 @@ class CreateTests(unittest.TestCase):
         self.assertEqual(len(self.repo.rows("work_tasks")), 1)
 
 
+class DedupTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.store = Store(Path(self.temp.name) / "data.sqlite3")
+        self.repo = TaskRepository(self.store)
+        self.service = TaskService(self.repo, lambda: BASE)
+        with self.store.connect() as db:
+            db.execute("INSERT INTO items(item_id,title,status,created_at,updated_at) VALUES(?,?,?,?,?)",
+                       ("job:icbc", "工行笔试", "open", BASE.isoformat(), BASE.isoformat()))
+
+    def test_same_item_same_day_is_scheduled_once(self):
+        first = {**REMIND, "item_id": "job:icbc"}
+        second = {**REMIND, "title": "提交材料", "item_id": "job:icbc"}
+        one = create(self.service, [first], CONFIG, BASE)
+        two = create(self.service, [second], CONFIG, BASE)
+        self.assertEqual(len(one["created"]), 1)
+        self.assertEqual(two["created"], [])
+        self.assertIn("同一天已有同类安排", two["skipped"][0]["reason"])
+        self.assertEqual(len(self.repo.rows("work_tasks")), 1)
+
+
 class DecodeTests(unittest.TestCase):
     def test_followups_are_optional_and_normalised(self):
         body = {"is_error": False, "subtype": "success",

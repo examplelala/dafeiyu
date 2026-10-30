@@ -85,6 +85,17 @@ class TaskRepository:
         with self.store.connect() as db:
             return self.decode(db.execute("SELECT * FROM work_tasks WHERE id=?", (task_id,)).fetchone())
 
+    def find_open_task(self, item_id, action, day):
+        """An unfinished task of the same kind for the same item on one day."""
+        if not item_id:
+            return None
+        with self.store.connect() as db:
+            row = db.execute("SELECT * FROM work_tasks WHERE item_id=? AND action=? "
+                             "AND substr(execute_at,1,10)=? "
+                             "AND status IN ('pending','ready','running','retry','paused')",
+                             (item_id, action, day)).fetchone()
+            return self.decode(row)
+
     def find_request(self, request_key):
         with self.store.connect() as db:
             return self.decode(db.execute("SELECT * FROM work_tasks WHERE request_key=?", (request_key,)).fetchone())
