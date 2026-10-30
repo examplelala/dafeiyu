@@ -26,6 +26,16 @@ def item_views(store, stamp=None):
     return items
 
 
+def _daily_times(schedule):
+    try:
+        value = json.loads(schedule.get('daily_times') or '[]')
+        if isinstance(value, list) and value:
+            return value
+    except (TypeError, ValueError):
+        pass
+    return ['%02d:00' % int(schedule['daily_hour'])]
+
+
 def task_views(store, limit=200):
     with store.connect() as db:
         schedules = [dict(r) for r in db.execute('SELECT * FROM task_schedules ORDER BY title')]
@@ -41,7 +51,7 @@ def task_views(store, limit=200):
         definitions[key] = {'id':key, 'title':schedule['title'], 'action':schedule['action'],
                             'kind':'schedule','enabled':enabled, 'status':'enabled' if enabled else 'disabled',
                             'schedule_id':schedule['id'],'daily_hour':schedule['daily_hour'],
-                            'daily_times':(json.loads(schedule['daily_times']) if schedule.get('daily_times') else ['%02d:00' % schedule['daily_hour']]),
+                            'daily_times':_daily_times(schedule),
                             'next_at':schedule['next_at'] if enabled else None,'run_count':0,'last_run':None,
                             'params':json.loads(schedule['params']), 'notify':False}
     ownership = {}

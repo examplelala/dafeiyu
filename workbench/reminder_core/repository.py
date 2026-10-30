@@ -185,7 +185,10 @@ class TaskRepository:
             times = []
         if not times:
             times = ["%02d:00" % int(row["daily_hour"])]
-        return parse_times(times)
+        try:
+            return parse_times(times)
+        except ValueError:
+            return ["%02d:00" % int(row["daily_hour"])]
 
     def update_schedule_times(self, schedule_id, times, stamp=None):
         stamp = stamp or dt.datetime.now(TZ)

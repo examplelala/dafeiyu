@@ -202,7 +202,10 @@ class Speaker:
             with self.lock:
                 self.pending = text, last_user, last_spoke
                 if topic:
-                    self.state.setdefault('topics', {})[topic['key']] = dt.datetime.now(TZ).date().isoformat()
+                    topics = self.state.setdefault('topics', {})
+                    topics[topic['key']] = dt.datetime.now(TZ).date().isoformat()
+                    if len(topics) > 60:
+                        self.state['topics'] = dict(list(topics.items())[-60:])
                     write_json(self.path, self.state)
             self.last_error = ''
         except Exception as exc:

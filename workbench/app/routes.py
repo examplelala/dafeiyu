@@ -1,5 +1,4 @@
 """HTTP routes. Auth, sockets and framing belong to serve.py, not here."""
-import json
 import os
 import urllib.parse
 

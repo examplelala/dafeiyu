@@ -28,7 +28,7 @@ core/                     两个进程共用的内核（不依赖任何业务模
 
 workbench/
 ├─ reminder_core/
-│  ├─ capabilities/       唯一能产生副作用：remind / schedule / items / message
+│  ├─ capabilities/       唯一能产生副作用：remind / schedule / delete / items / message
 │  ├─ domain（纯规则）     policy · schedules · followups 校验
 │  ├─ store               store.py + repository.py + read_model 的来源
 │  ├─ brain               model_adapter · prompt-scan · followups 结构
@@ -43,7 +43,8 @@ companion/                桌宠运行时：launcher / dsh-pet 桥 / TTS / 飞�
                           只消费 core.read_model 与 core.channels，不含业务
 ```
 
-**已完成**：S1（统一出口）、S2（能力层）、S3（路由拆分 + 只读投影）。
+**已完成**：S1（统一出口）、S2（能力层，含 L2 确认）、S3（路由拆分 + 只读投影）、
+任务/计划的删除与来源标记、规划轮的 say 输出。
 `core/` 只放跨进程契约；业务能力留在 `workbench/reminder_core/`，避免 core 反向依赖业务。
 
 ## 2. 允许依赖（DAG，不能有环）
