@@ -20,6 +20,7 @@ from runtime import kick_worker, kick_progress_sync
 from progress import record_progress
 from store import execution_lock
 from reminder_core.views import item_views, task_views, execution_view
+from reminder_core import capabilities as caps
 from reminder_core.manual_trigger import trigger_definition, TriggerConflict
 from reminder_core.fish_link import fish_request, create_service
 from reminder_core.tunnel import TunnelManager
@@ -70,6 +71,10 @@ class Console(ThreadingHTTPServer):
             self._fish.close()
         self.tunnel.stop()
         super().server_close()
+
+
+def capability_context(server):
+    return caps.Context(server.task_service, server.repository, server.store)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -303,14 +308,14 @@ class Handler(BaseHTTPRequestHandler):
                 pid = kick_worker(self.server.repository) if task['status']=='ready' else None
                 return self.reply(202, {'task':task, 'worker_pid':pid})
             if self.path == "/api/tasks/create":
-                task = self.server.task_service.create(body, origin="web")
+                task = caps.execute("task.schedule", body, capability_context(self.server))
                 if task["status"] == "ready" and os.name == "nt":
                     kick_worker(self.server.repository)
                 return self.reply(201, {"task": task})
             if self.path == "/api/tasks/cancel":
                 if set(body) != {"task_id"} or not isinstance(body["task_id"], str):
                     raise ValueError("请提供 task_id")
-                return self.reply(200, {"task": self.server.task_service.cancel(body["task_id"])})
+                return self.reply(200, {"task": caps.execute("task.cancel", body, capability_context(self.server))})
             if self.path == "/api/run":
                 if set(body) != {"apply"} or type(body["apply"]) is not bool:
                     raise ValueError("apply 必须为布尔值")
@@ -323,6 +328,9 @@ class Handler(BaseHTTPRequestHandler):
                     pid = kick_worker(self.server.repository)
                 return self.reply(202, {"started": True, "task_id": task["id"], "worker_pid": pid, "mode": "APPLY" if body["apply"] else "DRY_RUN"})
             return self.reply(404, {"error": "接口不存在"})
+        except caps.ConfirmationRequired as exc:
+            self.reply(409, {"error": str(exc), "capability": exc.capability,
+                             "confirm_required": True})
         except TriggerConflict as exc:
             self.reply(409, {"error": str(exc)})
         except (ValueError, TypeError) as exc:
