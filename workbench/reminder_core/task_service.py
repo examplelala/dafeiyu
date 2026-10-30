@@ -78,6 +78,11 @@ class TaskService:
             if apply:
                 self.store.enrich_legacy_titles(execution.payload.get("context", ""))
             result = process_plan(self.store, run_id, execution.payload["plan"], params["config"], can_apply)
+            result["followups"] = {"created": [], "skipped": []}
+            if can_apply:
+                from .followups import create
+                result["followups"] = create(self, execution.payload["plan"].get("followups", []),
+                                             params["config"], self.clock())
             if apply:
                 later = sync_pending(self.store)
                 feedback = {k: feedback[k] + later[k] for k in ("synced", "errors")}

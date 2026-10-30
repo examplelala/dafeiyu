@@ -33,6 +33,15 @@ PLAN_SCHEMA = {
                            "evidence": {"type": "string"},
                            "observed_at": {"type": "string"}},
             "required": ["item_id", "status", "evidence", "observed_at"]}},
+        "followups": {"type": "array", "maxItems": 6, "items": {
+            "type": "object", "additionalProperties": False,
+            "properties": {
+                "kind": {"type": "string", "enum": ["remind", "search"]},
+                "at": {"type": "string"}, "title": {"type": "string"},
+                "text": {"type": "string"}, "question": {"type": "string"},
+                "sources": {"type": "array", "maxItems": 5, "items": {"type": "string"}},
+                "item_id": {"type": "string"}},
+            "required": ["kind", "at", "title"]}},
     }, "required": ["candidates", "state_updates"],
 }
 
@@ -148,8 +157,14 @@ def decode_plan(raw):
         # Older gateway providers can return valid JSON in result instead.
         # Prose, markdown fences and arrays are intentionally rejected.
         plan = json.loads(envelope.get("result", ""))
-    if not isinstance(plan, dict) or set(plan) != {"candidates", "state_updates"}:
+    if (not isinstance(plan, dict) or not {"candidates", "state_updates"} <= set(plan)
+            or set(plan) - {"candidates", "state_updates", "followups"}):
         raise ValueError("模型输出不符合候选事项结构")
+    followups = plan.get("followups") or []
+    if not isinstance(followups, list) or len(followups) > 6:
+        raise ValueError("后续安排结构不正确")
+    plan = {"candidates": plan["candidates"], "state_updates": plan["state_updates"],
+            "followups": followups}
     if not isinstance(plan["candidates"], list) or not isinstance(plan["state_updates"], list):
         raise ValueError("候选和状态更新必须是数组")
     if len(plan["candidates"]) > 30 or len(plan["state_updates"]) > 30:

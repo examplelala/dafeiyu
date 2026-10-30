@@ -1,0 +1,110 @@
+"""Turn planner follow-ups into ordinary delayed tasks.
+
+Pure validation plus a thin creation wrapper: the planner may propose at most
+MAX_PER_RUN actions per run, and Python decides whether they are acceptable.
+"""
+import datetime as dt
+import uuid
+from urllib.parse import urlsplit
+
+from .settings import parse_time
+
+MAX_PER_RUN = 2
+MIN_LEAD = dt.timedelta(minutes=5)
+FIELDS = {"kind", "at", "title", "text", "question", "sources", "item_id"}
+
+
+def _one(raw, config, stamp):
+    if not isinstance(raw, dict):
+        raise ValueError("后续安排必须是对象")
+    if set(raw) - FIELDS:
+        raise ValueError("后续安排包含未知字段")
+    kind = raw.get("kind")
+    if kind not in ("remind", "search"):
+        raise ValueError("kind 只能是 remind 或 search")
+    title = raw.get("title")
+    if not isinstance(title, str) or not 1 <= len(title.strip()) <= 300:
+        raise ValueError("标题长度不合适")
+    at = parse_time(raw.get("at") or "")
+    if at < stamp + MIN_LEAD:
+        raise ValueError("时间太近或已经过去")
+    if at > stamp + dt.timedelta(hours=int(config["horizon_hours"])):
+        raise ValueError("超出排程范围")
+    if not int(config["notify_start_hour"]) <= at.hour < int(config["notify_end_hour"]):
+        raise ValueError("位于静默时段")
+    item = {"kind": kind, "at": at.isoformat(timespec="seconds"), "title": title.strip()}
+    if kind == "remind":
+        text = raw.get("text")
+        if not isinstance(text, str) or not 1 <= len(text.strip()) <= 600:
+            raise ValueError("提醒内容长度不合适")
+        item["text"] = text.strip()
+    else:
+        question = raw.get("question")
+        if not isinstance(question, str) or not 1 <= len(question.strip()) <= 1000:
+            raise ValueError("查询问题长度不合适")
+        sources = raw.get("sources")
+        if not isinstance(sources, list) or not 1 <= len(sources) <= 5:
+            raise ValueError("需要 1–5 个来源链接")
+        clean = []
+        for url in sources:
+            parsed = urlsplit(url if isinstance(url, str) else "")
+            if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username or parsed.password:
+                raise ValueError("来源必须是公开 HTTP/HTTPS 链接")
+            if parsed.hostname.lower() == "localhost":
+                raise ValueError("来源不能是本机地址")
+            clean.append(url.strip())
+        item.update(question=question.strip(), sources=clean)
+    item_id = raw.get("item_id")
+    if item_id:
+        if not isinstance(item_id, str) or len(item_id) > 180:
+            raise ValueError("item_id 不合适")
+        item["item_id"] = item_id
+    return item
+
+
+def validate(items, config, stamp, limit=MAX_PER_RUN):
+    if items is None:
+        return [], []
+    if not isinstance(items, list):
+        return [], [{"index": None, "reason": "followups 必须是数组"}]
+    accepted, skipped, seen = [], [], set()
+    for index, raw in enumerate(items):
+        try:
+            item = _one(raw, config, stamp)
+            key = (item["kind"], item["at"], item["title"].lower())
+            if key in seen:
+                raise ValueError("同一轮里重复的安排")
+            seen.add(key)
+            if len(accepted) >= limit:
+                raise ValueError("每轮最多接受 %d 条后续安排" % limit)
+            accepted.append(item)
+        except Exception as exc:
+            skipped.append({"index": index, "reason": str(exc)[:200]})
+    return accepted, skipped
+
+
+def request_for(item):
+    key = "followup:" + str(uuid.uuid5(uuid.NAMESPACE_URL, "|".join([
+        item["kind"], item["at"], item["title"], item.get("item_id", "")])))
+    if item["kind"] == "remind":
+        return {"title": item["title"], "action": "notify", "text": item["text"],
+                "execute_at": item["at"], "notify": True, "max_attempts": 1,
+                "request_key": key}
+    return {"title": item["title"], "action": "query", "question": item["question"],
+            "sources": item["sources"], "execute_at": item["at"], "notify": True,
+            "max_attempts": 2, "request_key": key}
+
+
+def create(service, items, config, stamp, limit=MAX_PER_RUN):
+    """Create delayed tasks through TaskService; duplicates return the first one."""
+    accepted, skipped = validate(items, config, stamp, limit)
+    created = []
+    for item in accepted:
+        try:
+            task = service.create(request_for(item), origin="scan", internal=True)
+            created.append({"task_id": task["id"], "kind": item["kind"],
+                            "at": item["at"], "title": item["title"],
+                            "status": task["status"]})
+        except Exception as exc:
+            skipped.append({"at": item["at"], "reason": str(exc)[:200]})
+    return {"created": created, "skipped": skipped}

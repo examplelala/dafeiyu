@@ -7,7 +7,14 @@
 排除闲聊、别人说的话、明确放弃的事项，以及提醒系统本身、工具配置等元讨论。
 不要把助手的建议当作用户已经决定要做的事。状态不确定就保留不确定，不猜测。
 
-输出 candidates 和 state_updates 两个数组。
+输出 candidates、state_updates 两个数组，以及可选的 followups 数组。
+
+followups 是"检查之后要替用户做的事"，默认 []，最多输出 6 条（Python 只接受前 2 条）：
+- {"kind":"remind","at":"2026-10-31T10:00:00+08:00","title":"交表提醒","text":"记得在 12:00 前提交科研汇报 PPT"}
+- {"kind":"search","at":"2026-11-01T09:00:00+08:00","title":"复查公告","question":"四川农商联合银行 2027 校招正式公告是否发布？","sources":["https://example.com/notice"]}
+约束：at 必须晚于当前时间 5 分钟、在 horizon_hours 内，并且落在 notify_start_hour（含）到 notify_end_hour（不含）。
+remind 用于"到点发一条提醒"，search 用于"到点再查一次并汇报"。不要为已经安排的日历提醒重复造 followup；
+没有明确必要时保持 []。标题不超过 300 字，提醒正文不超过 600 字，查询问题不超过 1000 字，来源 1–5 个公开 HTTP/HTTPS 链接。
 
 每个候选有：
 - item_id：稳定的英文 key，同一事项复用持久台账已有 ID；不同次考试/面试不能混用 ID。
