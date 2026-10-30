@@ -41,6 +41,7 @@ def task_views(store, limit=200):
         definitions[key] = {'id':key, 'title':schedule['title'], 'action':schedule['action'],
                             'kind':'schedule','enabled':enabled, 'status':'enabled' if enabled else 'disabled',
                             'schedule_id':schedule['id'],'daily_hour':schedule['daily_hour'],
+                            'daily_times':(json.loads(schedule['daily_times']) if schedule.get('daily_times') else ['%02d:00' % schedule['daily_hour']]),
                             'next_at':schedule['next_at'] if enabled else None,'run_count':0,'last_run':None,
                             'params':json.loads(schedule['params']), 'notify':False}
     ownership = {}

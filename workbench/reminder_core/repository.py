@@ -4,6 +4,7 @@ import json
 import uuid
 
 from .settings import TZ, now, parse_time
+from .schedules import parse_times, latest_slot, next_slot
 
 
 def cancel_item_tasks(db, item_id, stamp):
@@ -34,7 +35,8 @@ class TaskRepository:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS task_schedules (
                     id TEXT PRIMARY KEY,title TEXT NOT NULL,action TEXT NOT NULL,params TEXT NOT NULL,
-                    next_at TEXT NOT NULL,daily_hour INTEGER NOT NULL,enabled INTEGER NOT NULL DEFAULT 1);
+                    next_at TEXT NOT NULL,daily_hour INTEGER NOT NULL,enabled INTEGER NOT NULL DEFAULT 1,
+                    daily_times TEXT);
                 CREATE TABLE IF NOT EXISTS work_tasks (
                     id TEXT PRIMARY KEY,request_key TEXT UNIQUE,request_hash TEXT NOT NULL,
                     title TEXT NOT NULL,action TEXT NOT NULL,params TEXT NOT NULL,
@@ -61,6 +63,13 @@ class TaskRepository:
             columns = {r["name"] for r in db.execute("PRAGMA table_info(work_runs)")}
             if "raw_output" not in columns:
                 db.execute("ALTER TABLE work_runs ADD COLUMN raw_output TEXT NOT NULL DEFAULT ''")
+            schedule_columns = {r["name"] for r in db.execute("PRAGMA table_info(task_schedules)")}
+            if "daily_times" not in schedule_columns:
+                db.execute("ALTER TABLE task_schedules ADD COLUMN daily_times TEXT")
+            for row in db.execute("SELECT id,daily_hour,daily_times FROM task_schedules").fetchall():
+                if not row["daily_times"]:
+                    db.execute("UPDATE task_schedules SET daily_times=? WHERE id=?",
+                               (json.dumps(["%02d:00" % int(row["daily_hour"])]), row["id"]))
 
     @staticmethod
     def decode(row):
@@ -126,7 +135,29 @@ class TaskRepository:
         if due <= stamp:
             due += dt.timedelta(days=1)
         with self.store.connect() as db:
-            db.execute("INSERT OR IGNORE INTO task_schedules(id,title,action,params,next_at,daily_hour) VALUES('nightly-scan','每日开放事项检查','scan','{\"apply\":true}',?,3)", (due.isoformat(),))
+            db.execute("INSERT OR IGNORE INTO task_schedules(id,title,action,params,next_at,daily_hour,daily_times) VALUES('nightly-scan','每日开放事项检查','scan','{\"apply\":true}',?,3,?)",
+                       (due.isoformat(timespec="seconds"), json.dumps(["03:00"])))
+
+    def schedule_times(self, row):
+        try:
+            times = json.loads(row["daily_times"] or "[]")
+        except Exception:
+            times = []
+        if not times:
+            times = ["%02d:00" % int(row["daily_hour"])]
+        return parse_times(times)
+
+    def update_schedule_times(self, schedule_id, times, stamp=None):
+        stamp = stamp or dt.datetime.now(TZ)
+        times = parse_times(times)
+        with self.store.connect() as db:
+            row = db.execute("SELECT * FROM task_schedules WHERE id=?", (schedule_id,)).fetchone()
+            if not row:
+                raise ValueError("没有这个定时任务")
+            due = next_slot(stamp, times)
+            db.execute("UPDATE task_schedules SET daily_times=?,daily_hour=?,next_at=? WHERE id=?",
+                       (json.dumps(times), int(times[0][:2]), due.isoformat(timespec="seconds"), schedule_id))
+        return {"id": schedule_id, "times": times, "next_at": due.isoformat(timespec="seconds")}
 
     def materialize_schedules(self, stamp):
         value = stamp.isoformat(timespec="seconds")
@@ -134,17 +165,16 @@ class TaskRepository:
         with self.store.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             for row in db.execute("SELECT * FROM task_schedules WHERE enabled=1 AND next_at<=?", (value,)).fetchall():
-                # Coalesce missed daily occurrences into one check on recovery.
-                latest = stamp.replace(hour=row["daily_hour"], minute=0, second=0, microsecond=0)
-                if latest > stamp:
-                    latest -= dt.timedelta(days=1)
-                key = row["id"] + ":" + latest.date().isoformat()
+                times = self.schedule_times(row)
+                # Missed slots collapse into one check for the latest slot.
+                latest = latest_slot(stamp, times)
+                key = row["id"] + ":" + latest.isoformat()
                 task_id = str(uuid.uuid4())
                 db.execute("INSERT OR IGNORE INTO work_tasks(id,request_key,request_hash,title,action,params,execute_at,requested_for,expires_at,status,notify,origin,max_attempts,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,'pending',0,'schedule',1,?,?)",
                            (task_id, key, key, row["title"], row["action"], row["params"], value, latest.isoformat(),
                             (stamp + dt.timedelta(hours=24)).isoformat(), value, value))
-                next_at = latest + dt.timedelta(days=1)
-                db.execute("UPDATE task_schedules SET next_at=? WHERE id=?", (next_at.isoformat(), row["id"]))
+                due = next_slot(stamp, times)
+                db.execute("UPDATE task_schedules SET next_at=? WHERE id=?", (due.isoformat(timespec="seconds"), row["id"]))
                 count += 1
         return count
 

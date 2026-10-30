@@ -250,6 +250,10 @@ class Handler(BaseHTTPRequestHandler):
                 if action not in ('chat','memory','quiet','hide','show','exit'):raise ValueError('不支持的小鱼操作')
                 try:return self.reply(200, fish_request(action,body, service=self.server.fish_service()))
                 except RuntimeError as exc:return self.reply(503, {'error':str(exc)})
+            if self.path == '/api/schedule':
+                if set(body) - {'id', 'times'} or not isinstance(body.get('id'), str):
+                    raise ValueError('请提供定时任务和检查时刻')
+                return self.reply(200, {'schedule': self.server.repository.update_schedule_times(body['id'], body['times'])})
             if self.path == "/api/settings":
                 return self.reply(200, {"settings": self.server.store.save_settings(body)})
             if self.path == '/api/items/progress':
