@@ -109,7 +109,8 @@ def post(handler, path, body):
     if path == '/api/schedules/delete':
         if set(body) != {'id'} or not isinstance(body.get('id'), str):
             raise ValueError('请提供计划标识')
-        return handler.reply(200, {'result': caps.execute('schedule.delete', body, capability_context(handler.server))})
+        schedule_id = body['id'].removeprefix('schedule:')
+        return handler.reply(200, {'result': caps.execute('schedule.delete', {'id': schedule_id}, capability_context(handler.server))})
     if path == '/api/capabilities/execute':
         if set(body) - {'name', 'args', 'confirm'} or not isinstance(body.get('name'), str):
             raise ValueError('请提供能力和参数')
