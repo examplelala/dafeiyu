@@ -140,5 +140,34 @@ class SpeechTests(unittest.TestCase):
         self.assertNotIn('已读', text)
 
 
+
+class RankTopicsTests(unittest.TestCase):
+    def setUp(self):
+        self.now = dt.datetime(2026, 10, 30, 12, 0, tzinfo=dt.timezone(dt.timedelta(hours=8)))
+
+    def test_deadline_beats_query_result(self):
+        facts = {'items': [{'item_id': 'a', 'title': '交表', 'status': 'open',
+                            'deadline': '2026-10-31T10:00:00+08:00'}],
+                 'tasks': [{'id': 't', 'title': '查公告', 'action': 'query'}],
+                 'runs': [{'id': 'r', 'task_id': 't', 'status': 'completed',
+                           'finished_at': '2026-10-30T11:00:00+08:00'}]}
+        topics = speech.rank_topics(facts, self.now)
+        self.assertEqual([t['key'] for t in topics], ['item:a', 'run:r'])
+        self.assertEqual(topics[0]['priority'], 0)
+
+    def test_said_today_is_skipped(self):
+        facts = {'items': [{'item_id': 'a', 'title': '交表', 'status': 'open',
+                            'deadline': '2026-10-31T10:00:00+08:00'}]}
+        self.assertEqual(speech.rank_topics(facts, self.now, {'item:a': '2026-10-30'}), [])
+
+    def test_far_deadline_and_old_result_are_ignored(self):
+        facts = {'items': [{'item_id': 'b', 'title': '以后', 'status': 'open',
+                            'deadline': '2026-11-10T10:00:00+08:00'}],
+                 'tasks': [{'id': 't', 'title': '旧查询', 'action': 'query'}],
+                 'runs': [{'id': 'r', 'task_id': 't', 'status': 'completed',
+                           'finished_at': '2026-10-29T11:00:00+08:00'}]}
+        self.assertEqual(speech.rank_topics(facts, self.now), [])
+
+
 if __name__ == '__main__':
     unittest.main()

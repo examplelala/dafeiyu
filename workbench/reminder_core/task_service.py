@@ -94,9 +94,18 @@ class TaskService:
             result = process_plan(self.store, run_id, execution.payload["plan"], params["config"], can_apply)
             result["followups"] = {"created": [], "skipped": []}
             if can_apply:
-                from .followups import create
+                from .followups import create, say_request
                 result["followups"] = create(self, execution.payload["plan"].get("followups", []),
                                              params["config"], self.clock())
+                said = execution.payload["plan"].get("say") or ""
+                result["say"] = None
+                if said:
+                    try:
+                        task = self.create(say_request(run_id, said, self.clock()),
+                                           origin="scan", internal=True)
+                        result["say"] = {"task_id": task["id"], "status": task["status"]}
+                    except Exception as exc:
+                        result["errors"].append({"say": str(exc)[:200]})
             if apply:
                 later = sync_pending(self.store)
                 feedback = {k: feedback[k] + later[k] for k in ("synced", "errors")}

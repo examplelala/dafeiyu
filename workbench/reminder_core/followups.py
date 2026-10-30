@@ -95,6 +95,17 @@ def request_for(item):
             "max_attempts": 2, "item_id": item.get("item_id"), "request_key": key}
 
 
+def say_request(run_id, text, stamp):
+    """One immediate notification, idempotent per run and wording."""
+    if not isinstance(text, str) or not 1 <= len(text.strip()) <= 600:
+        raise ValueError("现在说的话长度不合适")
+    body = text.strip()[:600]
+    key = "say:" + str(uuid.uuid5(uuid.NAMESPACE_URL, "say|%s|%s" % (run_id, body)))
+    return {"title": "现在提醒你", "action": "notify", "text": body,
+            "execute_at": stamp.isoformat(timespec="seconds"), "notify": True,
+            "max_attempts": 1, "request_key": key}
+
+
 def create(service, items, config, stamp, limit=MAX_PER_RUN):
     """Create delayed tasks through TaskService; duplicates return the first one."""
     accepted, skipped = validate(items, config, stamp, limit)

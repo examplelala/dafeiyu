@@ -28,6 +28,8 @@ def get(handler, path):
     if path in ('/api/fish/state','/api/fish/history'):
         try:return handler.reply(200, fish_request(path.rsplit('/',1)[-1], service=handler.server.fish_service()))
         except RuntimeError as exc:return handler.reply(503, {'error':str(exc)})
+    if path == '/api/capabilities':
+        return handler.reply(200, {'capabilities': caps.describe()})
     if path == "/api/state":
         store = handler.server.store
         return handler.reply(200, {
@@ -100,6 +102,12 @@ def post(handler, path, body):
         if action not in ('chat','memory','quiet','hide','show','exit'):raise ValueError('不支持的小鱼操作')
         try:return handler.reply(200, fish_request(action,body, service=handler.server.fish_service()))
         except RuntimeError as exc:return handler.reply(503, {'error':str(exc)})
+    if path == '/api/capabilities/execute':
+        if set(body) - {'name', 'args', 'confirm'} or not isinstance(body.get('name'), str):
+            raise ValueError('请提供能力和参数')
+        return handler.reply(200, {'result': caps.execute(
+            body['name'], body.get('args') or {}, capability_context(handler.server),
+            confirm=body.get('confirm') is True)})
     if path == '/api/schedule':
         if set(body) - {'id', 'times'} or not isinstance(body.get('id'), str):
             raise ValueError('请提供定时任务和检查时刻')

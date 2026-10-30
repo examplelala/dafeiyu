@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from store import Store
 from reminder_core.repository import TaskRepository
 from reminder_core.task_service import TaskService
-from reminder_core.followups import create, validate
+from reminder_core.followups import create, say_request, validate
 from reminder_core.model_adapter import decode_plan
 
 TZ = dt.timezone(dt.timedelta(hours=8))
@@ -108,7 +108,30 @@ class DedupTests(unittest.TestCase):
         self.assertEqual(len(self.repo.rows("work_tasks")), 1)
 
 
+class SayTests(unittest.TestCase):
+    def test_say_becomes_an_immediate_notify_task(self):
+        request = say_request("run-1", "今天 12 点前交表", BASE)
+        self.assertEqual(request["action"], "notify")
+        self.assertEqual(request["execute_at"], BASE.isoformat(timespec="seconds"))
+        self.assertTrue(request["notify"])
+        self.assertEqual(request["request_key"], say_request("run-1", "今天 12 点前交表", BASE)["request_key"])
+        self.assertNotEqual(request["request_key"], say_request("run-2", "今天 12 点前交表", BASE)["request_key"])
+
+    def test_empty_say_is_rejected(self):
+        with self.assertRaises(ValueError):
+            say_request("run-1", "   ", BASE)
+
+
 class DecodeTests(unittest.TestCase):
+    def test_say_is_optional(self):
+        body = {"is_error": False, "subtype": "success",
+                "structured_output": {"candidates": [], "state_updates": [], "say": "马上截止了"}}
+        plan, _ = decode_plan(json.dumps(body))
+        self.assertEqual(plan["say"], "马上截止了")
+        body["structured_output"].pop("say")
+        plan, _ = decode_plan(json.dumps(body))
+        self.assertEqual(plan["say"], "")
+
     def test_followups_are_optional_and_normalised(self):
         body = {"is_error": False, "subtype": "success",
                 "structured_output": {"candidates": [], "state_updates": [], "followups": [REMIND]}}
