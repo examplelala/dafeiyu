@@ -82,15 +82,24 @@ $taskCount = 0
 foreach ($task in (Get-ScheduledTask | Where-Object { $_.TaskPath -notlike '\Microsoft\*' })) {
     $actions = @()
     $dirty = $false
+    $skip = $false
     foreach ($action in $task.Actions) {
         $newExecute = Convert-PathText $action.Execute
         $newArgs    = Convert-PathText $action.Arguments
         $newWorkDir = Convert-PathText $action.WorkingDirectory
         if ($newExecute -ne $action.Execute -or $newArgs -ne $action.Arguments -or $newWorkDir -ne $action.WorkingDirectory) { $dirty = $true }
-        if ([string]::IsNullOrEmpty($newExecute)) { continue }
-        $copy = New-ScheduledTaskAction -Execute $newExecute -Argument $newArgs
+        if ([string]::IsNullOrEmpty($newExecute)) { $skip = $true; break }
+        if ([string]::IsNullOrEmpty($newArgs)) {
+            $copy = New-ScheduledTaskAction -Execute $newExecute
+        } else {
+            $copy = New-ScheduledTaskAction -Execute $newExecute -Argument $newArgs
+        }
         if (-not [string]::IsNullOrEmpty($newWorkDir)) { $copy.WorkingDirectory = $newWorkDir }
         $actions += $copy
+    }
+    if ($skip) {
+        Write-Warning ("  {0}{1} 含非 EXE 动作，已跳过" -f $task.TaskPath, $task.TaskName)
+        continue
     }
     if (-not $dirty -or $actions.Count -eq 0) { continue }
     $taskCount++
