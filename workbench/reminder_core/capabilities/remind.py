@@ -6,4 +6,5 @@ def create(ctx, args):
         "title": args["title"], "action": "notify", "text": args["text"],
         "execute_at": args["at"], "notify": True, "max_attempts": 1,
         "item_id": args.get("item_id"),
-    }, origin="capability", internal=True)
+        "request_key": args.get('request_key'),
+    }, origin="capability", internal=True, invocation=ctx.invocation)

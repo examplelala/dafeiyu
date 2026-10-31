@@ -1,11 +1,13 @@
-"""Application decisions: lifecycle, retries, scan application and notification content."""
+"""Application decisions: lifecycle, retries, scan application and feedback handoff."""
 import datetime as dt
 import hashlib
 import json
+import logging
 
 from .contracts import ExecutionResult, task_request
-from .fish_link import fish_notification
+from .communication import feedback_flow
 from .settings import TZ, now, parse_time, validate_settings
+from core.execution import RetryPolicy
 
 
 def retry_delay(task, result):
@@ -15,11 +17,7 @@ def retry_delay(task, result):
     failure: a gateway that was not up at 03:00 is exactly the case we must not
     lose a whole day over.
     """
-    if result.ok or task["attempts"] >= task["max_attempts"]:
-        return None
-    if not (result.retryable or task["action"] == "scan"):
-        return None
-    return dt.timedelta(minutes=30) if task["action"] == "scan" else dt.timedelta(minutes=1)
+    return RetryPolicy.delay(task['action'], task['attempts'], task['max_attempts'], result)
 
 
 class TaskService:
@@ -28,7 +26,7 @@ class TaskService:
         self.store = repository.store
         self.clock = clock or (lambda: dt.datetime.now(TZ))
 
-    def create(self, data, origin="manual", internal=False):
+    def create(self, data, origin="manual", internal=False, invocation=None):
         if not isinstance(data, dict):
             raise ValueError("任务必须是 JSON 对象")
         canonical = {k: v for k, v in data.items() if k != "request_key"}
@@ -40,7 +38,7 @@ class TaskService:
                     raise ValueError("同一请求键不能用于不同任务")
                 return previous
         spec = task_request(data, self.clock(), internal)
-        return self.repository.insert(spec, fingerprint, origin)
+        return self.repository.insert(spec, fingerprint, origin, invocation)
 
     def cancel(self, task_id):
         task = self.repository.cancel(task_id, now())
@@ -129,21 +127,25 @@ class TaskService:
                     or current["version"] != task["version"]):
                 self.store.finish_run(params["legacy_run_id"], "cancelled", {}, result.sources, "任务已取消或执行版本已失效")
                 return self.repository.finish(task, result, "cancelled", stamp=self.clock())
-            result = self._apply_scan(params, result)
+            trace = params.get('_trace', lambda *args, **kwargs: None)
+            trace('处理扫描结果与业务安排', 'running', step_id='apply')
+            try:
+                result = self._apply_scan(params, result)
+            except Exception as exc:
+                trace('处理扫描结果与业务安排', 'failed', {'error': str(exc)}, step_id='apply')
+                raise
+            trace('处理扫描结果与业务安排', 'completed' if result.ok else 'failed',
+                  {'error': result.error, 'legacy_run_id': result.payload.get('legacy_run_id')}, step_id='apply')
         delay = retry_delay(task, result)
         if delay is not None:
             return self.repository.finish(task, result, "retry", retry_at=(self.clock() + delay).isoformat(timespec="seconds"), stamp=self.clock())
         status = "completed" if result.ok else "expired" if result.payload.get("status") == "expired" else "failed"
-        text = None
-        if task["notify"]:
-            if task["action"] == "notify" and result.ok:
-                text = result.payload["text"]
-            else:
-                labels = {"found": "查到相关信息", "not_found": "所查来源未发现相关信息", "uncertain": "暂不能确认", "failed": "查询未成功", "expired": "错过执行窗口"}
-                label = labels.get(result.payload.get("status"), "查询完成" if result.ok else "执行失败")
-                text = f"【{task['title']}】\n{label}\n{result.payload.get('summary') or '执行过程未成功完成，详情已保存在管理页。'}"
-                text += "\n查询时间：" + (result.payload.get("checked_at") or now())
-                sources = result.payload.get("sources") or []
-                if sources:
-                    text += "\n来源：\n" + "\n".join(s["url"] for s in sources if s.get("url"))
-        return self.repository.finish(task, result, status, text=fish_notification(text), stamp=self.clock())
+        outcome = self.repository.finish(task, result, status, stamp=self.clock())
+        try:
+            feedback_flow(self.store, lambda: self.clock().isoformat(timespec='seconds')).process('work:' + task['run_id'])
+        except Exception:
+            logging.getLogger(__name__).exception('Feedback remains in the durable event queue')
+        with self.store.connect() as db:
+            note = db.execute('SELECT id FROM work_notifications WHERE run_id=?', (task['run_id'],)).fetchone()
+        outcome['notification_id'] = note[0] if note else None
+        return outcome

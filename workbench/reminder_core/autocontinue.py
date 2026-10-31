@@ -1,6 +1,8 @@
 """End-of-turn continuation in one persistent Claude session; no new framework dependencies."""
 from __future__ import annotations
 
+from core.infrastructure.runtime_repository import SqliteRunRepository, runtime
+
 import datetime as dt
 import json
 import os
@@ -15,6 +17,9 @@ from store import Store, execution_lock
 from .settings import BASE, TZ, now, parse_time
 from .model_adapter import claude_environment, claude_executable
 from .model_fallback import ModelFallback, model_chain, can_fallback
+from .execution.events import Recorder, CliEvidence
+from core.execution import ResultVerifier
+from core.contracts import RunResult
 
 MODEL = "cn:deepseek-v4.1-flash"
 CONTINUE = "继续推进原定目标。先检查上一轮实际进展，选择下一项有价值的工作并执行；不要重复已完成的工作。结束时简述本轮产物和下一步。遇到阻塞先尝试解决，或推进其他可执行部分；不得编造实验结果或引用。"
@@ -99,6 +104,9 @@ class AutoContinue:
                 db.execute("ALTER TABLE auto_tasks ADD COLUMN batch_start_round INTEGER NOT NULL DEFAULT 0")
             if 'active_model' not in columns:
                 db.execute("ALTER TABLE auto_tasks ADD COLUMN active_model TEXT")
+            for column in ('conversation_id', 'request_id', 'source'):
+                if column not in columns:
+                    db.execute('ALTER TABLE auto_tasks ADD COLUMN ' + column + " TEXT NOT NULL DEFAULT ''")
             turn_columns = {r[1] for r in db.execute("PRAGMA table_info(auto_turns)")}
             if 'model' not in turn_columns:
                 db.execute("ALTER TABLE auto_turns ADD COLUMN model TEXT")
@@ -106,6 +114,9 @@ class AutoContinue:
                 db.execute("ALTER TABLE auto_turns ADD COLUMN model_attempts TEXT NOT NULL DEFAULT '[]'")
             # Bound legacy unlimited tasks without starting paused work or losing history.
             db.execute("UPDATE auto_tasks SET batch_start_round=rounds,max_rounds=rounds+? WHERE max_rounds=0", (DEFAULT_ROUNDS,))
+            db.execute('''INSERT OR IGNORE INTO runtime_runs
+                (id,backend,task_id,status,result,error,cost_usd,started_at,finished_at)
+                SELECT 'auto:'||id,'claude-code',task_id,status,json_object('text',result),error,cost_usd,started_at,finished_at FROM auto_turns''')
 
     def get(self, task_id):
         with self.store.connect() as db:
@@ -129,7 +140,7 @@ class AutoContinue:
             db.execute("UPDATE auto_tasks SET " + ",".join(k + "=?" for k in fields) + " WHERE id=?",
                        (*fields.values(), task_id))
 
-    def create(self, body):
+    def create(self, body, invocation=None):
         allowed = {"title", "prompt", "cwd", "continuation", "session_id", "max_rounds", "interval_seconds", "budget_usd"}
         if not isinstance(body, dict) or not body.keys() <= allowed:
             raise ValueError("自动续跑参数包含未知字段；主模型由工作台设置选择")
@@ -160,6 +171,7 @@ class AutoContinue:
             raise ValueError("会话 ID 必须为 UUID") from None
         task_id, stamp = str(uuid.uuid4()), now()
         with self.store.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
             # One controller per session; concurrent writers corrupt continuity.
             if db.execute("SELECT 1 FROM auto_tasks WHERE session_id=?", (session,)).fetchone():
                 raise ValueError("该会话已有自动续跑任务，请使用原任务")
@@ -167,6 +179,9 @@ class AutoContinue:
                        "max_rounds,interval_seconds,budget_usd,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
                        (task_id, title, prompt, str(cwd.resolve()), continuation, self.store.settings()["model"], session, int(bool(existing)),
                         max_rounds, interval, budget, stamp, stamp))
+            if invocation:
+                db.execute('UPDATE auto_tasks SET conversation_id=?,request_id=?,source=? WHERE id=?',
+                    (invocation.conversation_id, invocation.request_id, invocation.source, task_id))
         return self.get(task_id)
 
     def start(self, task_id, rounds=None):
@@ -189,6 +204,8 @@ class AutoContinue:
     def stop(self, task_id):
         self.get(task_id)
         self.update(task_id, status="paused", next_at=None)
+        with self.store.connect() as db:
+            db.execute("UPDATE runtime_runs SET cancel_requested_at=? WHERE task_id=? AND status='running'", (now(), task_id))
         return self.get(task_id)
 
     def state_dir(self, task_id):
@@ -208,6 +225,7 @@ class AutoContinue:
             db.execute("UPDATE auto_tasks SET rounds=?,updated_at=? WHERE id=?", (number, now(), task_id))
             db.execute("INSERT INTO auto_turns(id,task_id,round,status,started_at) VALUES(?,?,?,'running',?)",
                        (turn_id, task_id, number, now()))
+            SqliteRunRepository.begin_in(db, 'auto:' + turn_id, 'claude-code', task_id, now(), task['conversation_id'])
         return turn_id
 
     def finish_turn(self, task_id, turn_id, result="", error="", cancelled=False, cost=None, log_path="", model=None, model_attempts=None):
@@ -215,6 +233,17 @@ class AutoContinue:
         failures = task["failures"] + 1 if error else 0
         delay = min(300, 15 * 2 ** min(failures - 1, 5)) if error else task["interval_seconds"]
         with self.store.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            status = 'cancelled' if cancelled else 'failed' if error else 'completed'
+            saved = db.execute('SELECT status FROM auto_turns WHERE id=?', (turn_id,)).fetchone()
+            if saved is None or saved[0] != 'running':
+                return
+            payload = {'text': result, 'model': model, 'model_attempts': model_attempts or []}
+            facts = {'run_id': 'auto:' + turn_id, 'backend': 'claude-code', 'task': {'id': task_id, 'title': task['title'], 'conversation_id': task['conversation_id']},
+                     'status': status, 'result': payload, 'error': error,
+                     'batch_finished': bool(task['max_rounds'] and task['rounds'] >= task['max_rounds'])}
+            SqliteRunRepository.finish_in(db, 'auto:' + turn_id, RunResult(status, payload, error, cost,
+                ResultVerifier.classify('claude-code', status, payload)), now(), facts)
             db.execute("UPDATE auto_turns SET status=?,finished_at=?,result=?,error=?,cost_usd=?,log_path=? WHERE id=?",
                        ("cancelled" if cancelled else "failed" if error else "completed", now(), result, error, cost, log_path, turn_id))
             if model or model_attempts:
@@ -224,6 +253,15 @@ class AutoContinue:
                        (failures, result[-20000:], error, (dt.datetime.now(TZ) + dt.timedelta(seconds=delay)).isoformat(), now(), task_id))
             if task["max_rounds"] and task["rounds"] >= task["max_rounds"]:
                 db.execute("UPDATE auto_tasks SET status='completed',next_at=NULL WHERE id=? AND status='running'", (task_id,))
+        Recorder(self.store, 'auto:' + turn_id).emit('保存本轮结果',
+            'cancelled' if cancelled else 'failed' if error else 'completed',
+            {'error': error, 'model': model}, step_id='commit')
+        from .communication import feedback_flow
+        try:
+            feedback_flow(self.store).process('auto:' + turn_id)
+        except Exception:
+            import logging
+            logging.getLogger(__name__).exception('Feedback remains in the durable event queue')
 
 
 def tool_names(platform_name=None):
@@ -273,6 +311,10 @@ def terminate_tree(proc):
 def execute_turn(manager, task, turn_id):
     """Log all events, persist the init event, and allow stop even mid-turn."""
     selected = task.get("selected_model") or task["model"]
+    # Fallback attempts have separate log IDs but belong to the same persisted round.
+    trace = Recorder(manager.store, 'auto:' + task.get('_run_id', turn_id))
+    evidence = CliEvidence(trace.emit, turn_id)
+    trace.emit('启动执行后端', 'running', {'model': selected}, step_id=turn_id + ':launch')
     env = claude_environment()
     env.pop("CLAUDECODE", None)
     env["ANTHROPIC_MODEL"] = selected
@@ -301,6 +343,7 @@ def execute_turn(manager, task, turn_id):
             proc = subprocess.Popen(argv, cwd=task["cwd"], env=env, stdin=subprocess.PIPE,
                                     stdout=out, stderr=err, start_new_session=os.name != "nt",
                                     creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
+            trace.emit('启动执行后端', data={'model': selected}, step_id=turn_id + ':launch')
             manager.update(task["id"], child_pid=proc.pid)
             proc.stdin.write(prompt.encode("utf-8"))
             proc.stdin.close()
@@ -316,6 +359,7 @@ def execute_turn(manager, task, turn_id):
                         event = json.loads(line)
                     except ValueError:
                         continue
+                    evidence.consume(event)
                     sid = event.get("session_id")
                     if sid and sid != task["session_id"]:
                         raise RuntimeError("Claude 返回了不同的会话 ID，已停止本轮，未切换会话")
@@ -365,9 +409,12 @@ def execute_with_fallback(manager, task, turn_id, executor=None):
         if budget and round(budget-spent,6) < .01:
             return {'error':'本轮累计预算已用完，停止模型降级','cost':spent,'model_attempts':attempts}
         current['selected_model'] = model
+        current['_run_id'] = turn_id
         current['budget_usd'] = round(budget-spent,6) if budget else 0
         manager.update(task['id'],active_model=model)
         log_id = turn_id if index==0 else turn_id+'-fallback-'+str(index+1)
+        with manager.store.connect() as db:
+            SqliteRunRepository.attempt_in(db, 'auto:' + log_id, 'auto:' + turn_id, 'claude-code', now(), model)
         try:
             outcome = executor(manager,current,log_id)
         except Exception as exc:
@@ -377,6 +424,8 @@ def execute_with_fallback(manager, task, turn_id, executor=None):
             spent += cost
         attempt = {'model':model,'status':'cancelled' if outcome.get('cancelled') else 'failed' if outcome.get('error') else 'completed',
                    'error':outcome.get('error',''),'cost_usd':cost,'log_path':outcome.get('log_path','')}
+        with manager.store.connect() as db:
+            SqliteRunRepository.finish_attempt_in(db, 'auto:' + log_id, now(), attempt['status'], attempt['error'], cost, attempt['log_path'])
         attempts.append(attempt)
         last = {**outcome,'model':model,'model_attempts':attempts,'cost':spent if any(a['cost_usd'] is not None for a in attempts) else None}
         # Persist even if the controller crashes while attempting the next model.
@@ -403,6 +452,9 @@ def run_loop(manager, task_id, executor=None):
             try:
                 # A process crash is visible in history; never reset the session.
                 with manager.store.connect() as db:
+                    for row in db.execute("SELECT id FROM auto_turns WHERE task_id=? AND status='running'", (task_id,)).fetchall():
+                        SqliteRunRepository.finish_in(db, 'auto:' + row['id'], RunResult('interrupted', error='后台进程中断'), now())
+                        db.execute("UPDATE runtime_attempts SET status='interrupted',finished_at=?,error='后台进程中断' WHERE run_id=? AND status='running'", (now(), 'auto:' + row['id']))
                     db.execute("UPDATE auto_turns SET status='interrupted',finished_at=?,error='后台进程中断，沿用原会话恢复' WHERE task_id=? AND status='running'", (now(), task_id))
                 while True:
                     task = manager.get(task_id)
@@ -425,7 +477,12 @@ def run_loop(manager, task_id, executor=None):
                         return
                     task = manager.get(task_id)
                     try:
-                        outcome = executor(manager, task, turn_id) if executor is not None else execute_with_fallback(manager, task, turn_id)
+                        if executor is not None:
+                            outcome = executor(manager, task, turn_id)
+                        else:
+                            from .execution.backends import registry
+                            from core.application.scenes import AgentFlow
+                            outcome = AgentFlow(manager, runtime(manager.store, now), registry(auto=manager)).execute_turn(task, turn_id)
                     except Exception as exc:
                         outcome = {"error": str(exc), "log_path": str(folder / (turn_id + ".jsonl"))}
                     manager.finish_turn(task_id, turn_id, **outcome)

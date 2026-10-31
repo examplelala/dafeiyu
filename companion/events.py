@@ -13,9 +13,17 @@ if __package__:
 else:
  from speech import Speaker, quiet
 
+from core.infrastructure.messaging_repository import communications as build_communications, SqliteMessages
+
 class EventFeed:
- def __init__(self,path=None):
+ """Compatibility view over durable message intents; no channel owns execution state."""
+ def __init__(self,path=None,communications=None,feedback=None,feishu_flush=None):
+  from core.infrastructure.local_store import LocalStore
+  from core.communication import CommunicationService
   self.path=path or DATA/'events.sqlite3';self.path.parent.mkdir(parents=True,exist_ok=True)
+  self.runtime_bound=communications is not None
+  self.communications=communications or build_communications(LocalStore(self.path),stamp)
+  self.feedback,self.feishu_flush=feedback,feishu_flush
   self.notify=None
   with self.connect() as db:
    db.execute("CREATE TABLE IF NOT EXISTS events(id TEXT PRIMARY KEY,title TEXT,text TEXT,url TEXT,created_at TEXT,state TEXT DEFAULT 'pending')")
@@ -28,56 +36,98 @@ class EventFeed:
   current={}
   for kind in ('runs','notices','auto','reminders'):
    for record in records[kind]:
-    if kind=='auto':value=str(record['status'])+':'+str(record['rounds'])
-    else:value=record['status']+(':'+record['notify_at'] if kind=='reminders' else '')
+    value=str(record['status'])+(':'+str(record['rounds']) if kind=='auto' else ':'+record['notify_at'] if kind=='reminders' else '')
     current[kind+':'+record['id']]=value
   with self.connect() as db:
-   previous=dict(db.execute('SELECT id,value FROM cursors'))
-   first=not previous
-   for kind in ('runs','notices','auto'):
-    for row in records[kind]:
-     key=kind+':'+row['id'];value=current[key]
-     if first or previous.get(key)==value:continue
-     event=describe_event(kind,row,records)
-     if event:self._insert(db,key+':'+value,*event)
+   previous=dict(db.execute('SELECT id,value FROM cursors'));first='__initialized__' not in previous
+   # Hosted V2 consumes committed events, never guesses execution changes from snapshots.
+   if not self.runtime_bound:
+    for kind in ('runs','notices','auto'):
+     for row in records[kind]:
+      key=kind+':'+row['id'];value=current[key]
+      if first or previous.get(key)==value:continue
+      event=describe_event(kind,row,records)
+      if event:self._insert(db,key+':'+value,*event)
    now=dt.datetime.now(TZ)
    for row in records['reminders']:
     try:due=dt.datetime.fromisoformat(row['notify_at'])
     except (TypeError,ValueError):continue
     if row['status'] in ('scheduled','legacy') and dt.timedelta(0)<=now-due<=dt.timedelta(minutes=2):
-     self._insert(db,'reminder:'+row['id']+':'+row['notify_at'],'到时间啦','小鱼提醒你：'+row['title']+'。', 'http://127.0.0.1:8765/?fish=items')
+     self._insert(db,'reminder:'+row['id']+':'+row['notify_at'],'到时间啦','小鱼提醒你：'+row['title']+'。','http://127.0.0.1:8765/?fish=items')
    db.execute("INSERT OR REPLACE INTO cursors VALUES('__initialized__','1')")
    for key,value in current.items():db.execute('INSERT OR REPLACE INTO cursors VALUES(?,?)',(key,value))
+  if self.feedback:self.feedback()
+  self._migrate()
  def _insert(self,db,key,title,text,url):
   db.execute('INSERT OR IGNORE INTO events(id,title,text,url,created_at) VALUES(?,?,?,?,?)',(hashlib.sha256(key.encode()).hexdigest(),title,text,url,stamp()))
- def add(self,key,title,text,url='http://127.0.0.1:8765/'):
-  with self.connect() as db:self._insert(db,key,title,text,url)
+ def _migrate(self):
+  from core.communication import CommunicationService,identity
+  from core.contracts import MessageIntent
+  with self.connect() as old:
+   old.row_factory=sqlite3.Row
+   cursor=old.execute("SELECT value FROM cursors WHERE id='__message_migration__'").fetchone()
+   rows=[dict(r) for r in old.execute('SELECT rowid AS legacy_seq,* FROM events WHERE rowid>? ORDER BY rowid LIMIT 500',(int(cursor[0]) if cursor else 0,))]
+  with self.communications.store.connect() as db:
+   for row in rows:
+    # Title interpretation exists only in this old-record adapter, not delivery policy.
+    kind='proactive' if row['title']=='小鱼来找你聊聊' else 'feedback'
+    channels=('desktop',) if row['title'] in ('工作台有新通知','飞书通知有回执啦','到时间啦') else ('desktop','feishu')
+    key='legacy-event:'+row['id'];mid=identity(key)
+    exists=db.execute('SELECT 1 FROM message_intents WHERE id=?',(mid,)).fetchone()
+    if exists:continue
+    intent=MessageIntent(key=key,kind=kind,title=row['title'],text=row['text'],channels=channels,source='legacy-event',url=row['url'],priority=100 if kind=='proactive' else 10)
+    SqliteMessages.publish_in(db,intent,row['created_at'])
+    if row['state']!='pending':
+     # Old shown combined channels: preserve as unknown, never fabricate individual success.
+     status='quiet' if row['state']=='quiet' else 'unknown'
+     db.execute('UPDATE message_deliveries SET status=? WHERE message_id=?',(status,mid))
+  if rows:
+   with self.connect() as old:
+    old.execute("INSERT OR REPLACE INTO cursors VALUES('__message_migration__',?)",(str(rows[-1]['legacy_seq']),))
+ def add(self,key,title,text,url='http://127.0.0.1:8765/',*,kind=None,channels=None):
+  from core.contracts import MessageIntent
+  from core.application.scenes import ProactiveFlow
+  kind=kind or ('proactive' if title=='小鱼来找你聊聊' else 'feedback')
+  intent=MessageIntent(key=key,kind=kind,title=title,text=text,channels=channels or ('desktop','feishu'),source='companion',url=url,priority=100 if kind=='proactive' else 10)
+  return ProactiveFlow(self.communications).run(intent) if kind=='proactive' else self.communications.publish(intent)
  def rows(self,limit=40):
-  with self.connect() as db:
-   db.row_factory=sqlite3.Row
-   return [dict(r) for r in db.execute('SELECT * FROM events ORDER BY rowid DESC LIMIT ?',(limit,))]
+  self._migrate()
+  result=[]
+  for row in self.communications.messages(limit=limit):
+   states={d['status'] for d in row['deliveries'] if d['channel']!='web'}
+   state='shown' if states.intersection(('sent','accepted')) else 'pending' if states.intersection(('pending','retry','sending')) else 'quiet' if states and states<=set(('quiet','expired','cancelled')) else 'unknown'
+   result.append(dict(row,state=state))
+  return result
  def flush_one(self,pet):
-  with self.connect() as db:
-   db.row_factory=sqlite3.Row
-   row=db.execute("SELECT * FROM events WHERE state='pending' ORDER BY CASE WHEN title='小鱼来找你聊聊' THEN 1 ELSE 0 END,rowid LIMIT 1").fetchone()
-   if not row:return
-   age=dt.datetime.now(TZ)-dt.datetime.fromisoformat(row['created_at'])
-   muted=read_json(DATA/'preferences.json',{}).get('muted_until','')
-   if age>dt.timedelta(minutes=2) or (muted and muted>stamp()):
-    db.execute("UPDATE events SET state='quiet' WHERE id=?",(row['id'],));return
-   if row['title']!='小鱼来找你聊聊':db.execute("UPDATE events SET state='quiet' WHERE state='pending' AND title='小鱼来找你聊聊'")
-   delivered=False
-   try:
-    pet.say(row['text'][:260],18000);delivered=True
-   except Exception:pass
-   # 飞书端与桌面端同步；但“通知已发飞书”这类事件本身已经走过通知通道，避免重复。
-   if self.notify and row['title'] not in ('工作台有新通知','飞书通知有回执啦'):
-    try:
-     if self.notify(row['text'][:1800],row['id']):delivered=True
-    except Exception:pass
-   if delivered:
-    db.execute("UPDATE events SET state='shown' WHERE id=?",(row['id'],))
-    return True
+  from core.communication import DeliveryService
+  from core.contracts import DeliveryReceipt
+  from core.channels import SendError
+  self._migrate()
+  if self.feedback:self.feedback()
+  row=self.communications.next_pending()
+  if not row:return
+  if row['kind']!='proactive':
+   with self.communications.store.connect() as db:
+    db.execute("UPDATE message_deliveries SET status='quiet',updated_at=? WHERE status IN ('pending','retry') AND message_id IN (SELECT id FROM message_intents WHERE kind='proactive')",(stamp(),))
+  def desktop(delivery):
+   pet.say(delivery['text'][:260],18000)
+   return DeliveryReceipt('desktop',status='accepted')
+  def feishu(delivery):
+   receipt=self.notify(delivery['text'][:1800],delivery['message_id'])
+   if not receipt:raise SendError('未取得飞书投递结果',uncertain=True)
+   return DeliveryReceipt('feishu',getattr(receipt,'message_id',''),getattr(receipt,'target',''))
+  platform=DeliveryService(self.communications,{'desktop':desktop,**({'feishu':feishu} if self.notify and not self.runtime_bound else {})})
+  muted=read_json(DATA/'preferences.json',{}).get('muted_until','')
+  quiet_now=bool(muted and muted>stamp())
+  if quiet_now:
+   with self.communications.store.connect() as db:
+    db.execute("UPDATE message_deliveries SET status='quiet',updated_at=? WHERE message_id=? AND status IN ('pending','retry') AND (channel='desktop' OR ?!='reminder')",(stamp(),row['id'],row['kind']))
+  delivered=bool(platform.flush('desktop',limit=1,quiet=quiet_now,message_id=row['id'])['sent'])
+  if self.feishu_flush:
+   delivered=bool(self.feishu_flush(limit=1)['sent']) or delivered
+  elif self.notify:
+   delivered=bool(platform.flush('feishu',limit=1,quiet=quiet_now,message_id=row['id'])['sent']) or delivered
+  return True if delivered else None
 
 
 def describe_event(kind,row,records):

@@ -8,6 +8,8 @@ from .common import DATA, PetClient, memory, save_memory, secret, read_json, wri
 from .events import EventFeed, Observer
 from .model_proxy import generate, anthropic_stream, GatewayError
 from .feishu_chat import FeishuChatBridge
+from .context import system_context
+from core.reasoning import ContextReasoner
 
 
 class FishService:
@@ -22,6 +24,15 @@ class FishService:
         self.closed = False
         self.last_user_at = 0
         self.feishu = None
+        self.application = None
+
+    def bind_application(self, application):
+        self.application = application
+        self.reasoner = ContextReasoner(lambda:system_context(application.store.path),
+            lambda request, tools: generate(request, tools=tools, context='', config=application.store.settings(),
+                deadline_seconds=request.get('_remaining_seconds',50)))
+        self.feed = EventFeed(communications=application.communication,
+            feedback=application.feedback.process, feishu_flush=application.flush_notifications)
 
     def authorized(self, supplied):
         return isinstance(supplied, str) and secrets.compare_digest(supplied, self.token)
@@ -53,7 +64,7 @@ class FishService:
             self.feishu = FeishuChatBridge(self.pet,self.stop,self.note_user)
             if self.feishu.enabled:
                 self.feishu.start()
-            self.feed.notify = self.feishu.notify if self.feishu.enabled else None
+            self.feed.notify = self.feishu.notify if self.feishu.enabled and self.application is None else None
 
     def resume_if_running(self):
         try:
@@ -120,7 +131,8 @@ class FishService:
             return 429, {'type': 'error', 'error': {'type': 'rate_limit_error',
                         'message': '小鱼正在回复上一句话，请稍等'}}, kind
         try:
-            result = generate(body)
+            result = (self.application.chat(body, self.reasoner.generate)
+                      if self.application is not None else generate(body))
             if body.get('stream'):
                 return 200, anthropic_stream(result), 'text/event-stream; charset=utf-8'
             return 200, result, kind

@@ -142,7 +142,7 @@ class FeishuChatTests(unittest.TestCase):
         self.assertEqual(self.state()[:2],('reply_unknown','在的，我是小鱼。'))
         self.bridge.handle(self.event)
         self.pet.chat.assert_called_once()
-        self.assertEqual(self.bridge.health()['last_error'],'TimeoutExpired')
+        self.assertEqual(self.bridge.health()['last_error'],'SendError')
 
     def test_missing_message_receipt_is_not_success(self):
         self.send.return_value=subprocess.CompletedProcess([],0,'{"ok":true,"data":{}}','')

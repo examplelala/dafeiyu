@@ -11,10 +11,14 @@ import uuid
 if __package__:
     from .common import DB, DATA, HOME, TZ, read_json, write_json
     from .model_proxy import generate
+    from .context import system_context
 else:
     from common import DB, DATA, HOME, TZ, read_json, write_json
     from model_proxy import generate
+    from context import system_context
 from core.read_model import snapshot as read_snapshot
+from core.read_model import settings as read_settings
+from core.reasoning import ContextReasoner
 
 
 def rank_topics(facts, now, spoken=None):
@@ -85,9 +89,12 @@ def desktop_idle_seconds():
 
 class Speaker:
     def __init__(self, pet, feed, stop, activity=lambda: (False, 0), clock=time.time,
-                 rng=None, idle=desktop_idle_seconds, generator=generate):
+                 rng=None, idle=desktop_idle_seconds, generator=None):
         self.pet, self.feed, self.stop, self.activity = pet, feed, stop, activity
-        self.clock, self.rng, self.idle, self.generator = clock, rng or random.SystemRandom(), idle, generator
+        self.clock, self.rng, self.idle = clock, rng or random.SystemRandom(), idle
+        hosted_db = feed.communications.store.path if getattr(feed,'runtime_bound',False) else None
+        self.generator = generator or ContextReasoner(lambda:system_context(hosted_db),
+            lambda request, tools: generate(request, context='',config=read_settings(hosted_db) if hosted_db else None)).generate
         self.path = DATA / 'speech-state.json'
         self.state = read_json(self.path, {})
         self.pending = None
@@ -147,7 +154,7 @@ class Speaker:
             if (self.ready() and self.activity()[1] == last_user and
                     self.state.get('last_spoke_at', 0) == last_spoke):
                 key = 'proactive:' + uuid.uuid4().hex
-                self.feed.add(key, '小鱼来找你聊聊', text)
+                self.feed.add(key, '小鱼来找你聊聊', text, kind='proactive')
                 # The event feed owns deduplication, quiet checks and actual desktop delivery.
                 self.state['count'] = self.state.get('count', 0) + 1
                 self.state['recent'] = (self.state.get('recent', []) + [text])[-4:]
@@ -179,7 +186,8 @@ class Speaker:
                 messages.pop(0)
             topic = None
             try:
-                found = rank_topics(read_snapshot(DB), dt.datetime.now(TZ), self.state.get('topics'))
+                database=self.feed.communications.store.path if getattr(self.feed,'runtime_bound',False) else DB
+                found = rank_topics(read_snapshot(database), dt.datetime.now(TZ), self.state.get('topics'))
                 topic = found[0] if found else None
             except Exception:
                 topic = None

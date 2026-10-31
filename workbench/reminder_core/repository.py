@@ -1,10 +1,13 @@
 """SQLite persistence and atomic queue operations; no model/network dependencies."""
+from core.infrastructure.runtime_repository import SqliteRunRepository
 import datetime as dt
 import json
 import uuid
 
 from .settings import TZ, now, parse_time
 from .schedules import parse_times, latest_slot, next_slot
+from core.execution import ResultVerifier
+from core.contracts import RunResult
 
 
 def cancel_item_tasks(db, item_id, stamp):
@@ -14,6 +17,8 @@ def cancel_item_tasks(db, item_id, stamp):
                "WHERE item_id=? AND status IN ('pending','ready','running','retry','paused')", (stamp, item_id))
     db.execute("UPDATE work_notifications SET status='cancelled',updated_at=? WHERE task_id IN "
                "(SELECT id FROM work_tasks WHERE item_id=?) AND status IN ('pending','retry')", (stamp, item_id))
+    db.execute("UPDATE message_deliveries SET status='cancelled',updated_at=? WHERE message_id IN (SELECT id FROM message_intents WHERE task_id IN (SELECT id FROM work_tasks WHERE item_id=?)) AND status IN ('pending','retry')", (stamp, item_id))
+    db.execute("INSERT OR IGNORE INTO message_suppressions SELECT id,?,'事项已停止' FROM work_tasks WHERE item_id=?", (stamp, item_id))
 
 
 def defer_item_tasks(db, item_id, stamp, not_before=None, reopen=False):
@@ -64,12 +69,21 @@ class TaskRepository:
             if "raw_output" not in columns:
                 db.execute("ALTER TABLE work_runs ADD COLUMN raw_output TEXT NOT NULL DEFAULT ''")
             schedule_columns = {r["name"] for r in db.execute("PRAGMA table_info(task_schedules)")}
+            task_columns = {r['name'] for r in db.execute('PRAGMA table_info(work_tasks)')}
+            for column in ('conversation_id', 'request_id', 'source', 'actor'):
+                if column not in task_columns:
+                    db.execute('ALTER TABLE work_tasks ADD COLUMN ' + column + " TEXT NOT NULL DEFAULT ''")
             if "daily_times" not in schedule_columns:
                 db.execute("ALTER TABLE task_schedules ADD COLUMN daily_times TEXT")
             for row in db.execute("SELECT id,daily_hour,daily_times FROM task_schedules").fetchall():
                 if not row["daily_times"]:
                     db.execute("UPDATE task_schedules SET daily_times=? WHERE id=?",
                                (json.dumps(["%02d:00" % int(row["daily_hour"])]), row["id"]))
+            # Historical records are indexed without publishing historical feedback.
+            db.execute('''INSERT OR IGNORE INTO runtime_runs
+                (id,backend,task_id,status,result,error,cost_usd,started_at,finished_at)
+                SELECT 'work:'||r.id,t.action,r.task_id,r.status,r.result,r.error,r.cost_usd,r.started_at,r.finished_at
+                FROM work_runs r JOIN work_tasks t ON t.id=r.task_id''')
 
     @staticmethod
     def decode(row):
@@ -105,7 +119,9 @@ class TaskRepository:
             if row["status"] == "running":
                 raise ValueError("任务正在执行，请稍后再删除")
             db.execute("BEGIN IMMEDIATE")
+            self._delete_runtime(db, [task_id])
             db.execute("DELETE FROM work_notifications WHERE task_id=?", (task_id,))
+            db.execute("DELETE FROM execution_events WHERE run_key IN (SELECT 'work:'||id FROM work_runs WHERE task_id=?)", (task_id,))
             db.execute("DELETE FROM work_runs WHERE task_id=?", (task_id,))
             db.execute("DELETE FROM work_tasks WHERE id=?", (task_id,))
             return True
@@ -117,6 +133,9 @@ class TaskRepository:
                 return False
             db.execute("BEGIN IMMEDIATE")
             pattern = schedule_id + ":%"
+            ids = [r[0] for r in db.execute("SELECT id FROM work_tasks WHERE request_key LIKE ? AND origin='schedule'", (pattern,))]
+            self._delete_runtime(db, ids)
+            db.execute("DELETE FROM execution_events WHERE run_key IN (SELECT 'work:'||r.id FROM work_runs r JOIN work_tasks t ON t.id=r.task_id WHERE t.request_key LIKE ? AND t.origin='schedule')", (pattern,))
             db.execute("DELETE FROM work_notifications WHERE task_id IN "
                        "(SELECT id FROM work_tasks WHERE request_key LIKE ? AND origin='schedule')", (pattern,))
             db.execute("DELETE FROM work_runs WHERE task_id IN "
@@ -124,6 +143,14 @@ class TaskRepository:
             db.execute("DELETE FROM work_tasks WHERE request_key LIKE ? AND origin='schedule'", (pattern,))
             db.execute("DELETE FROM task_schedules WHERE id=?", (schedule_id,))
             return True
+
+    @staticmethod
+    def _delete_runtime(db, task_ids):
+        for task_id in task_ids:
+            db.execute('DELETE FROM result_events WHERE run_id IN (SELECT id FROM runtime_runs WHERE task_id=?)', (task_id,))
+            db.execute('DELETE FROM message_intents WHERE task_id=?', (task_id,))
+            db.execute('DELETE FROM runtime_runs WHERE task_id=?', (task_id,))
+            db.execute('DELETE FROM message_suppressions WHERE task_id=?', (task_id,))
 
     def find_request(self, request_key):
         with self.store.connect() as db:
@@ -139,7 +166,7 @@ class TaskRepository:
                 row.pop("raw_output", None)
             return rows
 
-    def insert(self, spec, fingerprint, origin):
+    def insert(self, spec, fingerprint, origin, invocation=None):
         with self.store.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             if spec["request_key"]:
@@ -158,6 +185,9 @@ class TaskRepository:
                        (task_id, spec["request_key"], fingerprint, spec["title"], spec["action"], json.dumps(spec["params"], ensure_ascii=False),
                         spec["execute_at"], spec["execute_at"], spec["expires_at"], state, spec["notify"], spec["item_id"], origin,
                         spec["max_attempts"], stamp, stamp))
+            if invocation:
+                db.execute('UPDATE work_tasks SET conversation_id=?,request_id=?,source=?,actor=? WHERE id=?',
+                    (invocation.conversation_id, invocation.request_id, invocation.source, invocation.actor, task_id))
             return self.decode(db.execute("SELECT * FROM work_tasks WHERE id=?", (task_id,)).fetchone())
 
     def dispatch_due(self, stamp):
@@ -218,9 +248,10 @@ class TaskRepository:
                 latest = latest_slot(stamp, times)
                 key = row["id"] + ":" + latest.isoformat()
                 task_id = str(uuid.uuid4())
-                db.execute("INSERT OR IGNORE INTO work_tasks(id,request_key,request_hash,title,action,params,execute_at,requested_for,expires_at,status,notify,origin,max_attempts,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,'pending',0,'schedule',1,?,?)",
+                max_attempts = 2 if row["action"] in ("query", "scan") else 1
+                db.execute("INSERT OR IGNORE INTO work_tasks(id,request_key,request_hash,title,action,params,execute_at,requested_for,expires_at,status,notify,origin,max_attempts,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,'pending',0,'schedule',?,?,?)",
                            (task_id, key, key, row["title"], row["action"], row["params"], value, latest.isoformat(),
-                            (stamp + dt.timedelta(hours=24)).isoformat(), value, value))
+                            (stamp + dt.timedelta(hours=24)).isoformat(), max_attempts, value, value))
                 due = next_slot(stamp, times)
                 db.execute("UPDATE task_schedules SET next_at=? WHERE id=?", (due.isoformat(timespec="seconds"), row["id"]))
                 count += 1
@@ -245,6 +276,8 @@ class TaskRepository:
             lease = (stamp + dt.timedelta(minutes=45)).isoformat(timespec="seconds")
             db.execute("UPDATE work_tasks SET status='running',claim_token=?,lease_until=?,attempts=attempts+1,updated_at=? WHERE id=?", (token, lease, value, row["id"]))
             db.execute("INSERT INTO work_runs(id,task_id,claim_token,status,started_at) VALUES(?,?,?,'running',?)", (run_id, row["id"], token, value))
+            SqliteRunRepository.begin_in(db, 'work:' + run_id, row['action'], row['id'], value, row['conversation_id'])
+            SqliteRunRepository.attempt_in(db, 'work:' + run_id, 'work:' + run_id, row['action'], value)
             task = self.decode(db.execute("SELECT * FROM work_tasks WHERE id=?", (row["id"],)).fetchone())
             task["run_id"] = run_id
             return task
@@ -253,20 +286,29 @@ class TaskRepository:
         with self.store.connect() as db:
             db.execute("UPDATE work_tasks SET status='cancelled',version=version+1,updated_at=? WHERE id=? AND status IN ('pending','ready','retry','running','paused')", (stamp, task_id))
             db.execute("UPDATE work_notifications SET status='cancelled',updated_at=? WHERE task_id=? AND status IN ('pending','retry')", (stamp, task_id))
+            db.execute("UPDATE message_deliveries SET status='cancelled',updated_at=? WHERE message_id IN (SELECT id FROM message_intents WHERE task_id=?) AND status IN ('pending','retry')", (stamp, task_id))
+            db.execute("UPDATE runtime_runs SET cancel_requested_at=? WHERE task_id=? AND status='running'", (stamp, task_id))
+            if db.execute('SELECT 1 FROM work_tasks WHERE id=?', (task_id,)).fetchone():
+                db.execute("INSERT OR IGNORE INTO message_suppressions VALUES(?,?,'用户取消')", (task_id, stamp))
         return self.get(task_id)
 
     def has_ready(self):
         with self.store.connect() as db:
-            return bool(db.execute("SELECT 1 FROM work_tasks WHERE status='ready' UNION ALL SELECT 1 FROM work_notifications WHERE status IN ('pending','retry') AND available_at<=? LIMIT 1", (now(),)).fetchone())
+            return bool(db.execute("SELECT 1 FROM work_tasks WHERE status='ready' UNION ALL SELECT 1 FROM work_notifications WHERE status IN ('pending','retry') AND available_at<=? UNION ALL SELECT 1 FROM result_events WHERE processed_at IS NULL UNION ALL SELECT 1 FROM message_deliveries WHERE channel='feishu' AND status IN ('pending','retry') AND available_at<=? LIMIT 1", (now(), now())).fetchone())
 
     def recover_stale(self, stamp):
         value = stamp.isoformat(timespec="seconds")
         with self.store.connect() as db:
+            for row in db.execute("SELECT r.id,t.status FROM work_runs r JOIN work_tasks t ON t.id=r.task_id WHERE r.status='running' AND t.lease_until<?", (value,)).fetchall():
+                status = 'cancelled' if row['status'] == 'cancelled' else 'interrupted'
+                SqliteRunRepository.finish_in(db, 'work:' + row['id'], RunResult(status, error='执行进程中断'), value)
+                SqliteRunRepository.finish_attempt_in(db, 'work:' + row['id'], value, status, '执行进程中断')
             for row in db.execute("SELECT r.result FROM work_runs r JOIN work_tasks t ON r.task_id=t.id WHERE r.status='running' AND t.status='running' AND t.lease_until<?", (value,)).fetchall():
                 legacy = json.loads(row["result"]).get("legacy_run_id")
                 if legacy:
                     db.execute("UPDATE runs SET status='interrupted',finished_at=?,error='执行进程中断' WHERE id=? AND status='running'", (value, legacy))
             db.execute("UPDATE work_runs SET status='interrupted',finished_at=?,error='执行进程中断，等待安全重试' WHERE status='running' AND task_id IN (SELECT id FROM work_tasks WHERE status='running' AND lease_until<?)", (value, value))
+            db.execute("UPDATE work_runs SET status='cancelled',finished_at=?,error='任务已取消' WHERE status='running' AND task_id IN (SELECT id FROM work_tasks WHERE status='cancelled' AND lease_until<?)", (value, value))
             db.execute("UPDATE work_tasks SET status='ready',claim_token=NULL,updated_at=? WHERE status='running' AND lease_until<?", (value, value))
             db.execute("UPDATE work_notifications SET status='unknown',error='发送进程中断，结果待核对',updated_at=? WHERE status='sending' AND lease_until<?", (value, value))
 
@@ -276,6 +318,10 @@ class TaskRepository:
         with self.store.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             current = db.execute("SELECT * FROM work_tasks WHERE id=?", (task["id"],)).fetchone()
+            saved = db.execute('SELECT status FROM work_runs WHERE id=?', (task['run_id'],)).fetchone()
+            if saved is None or saved[0] != 'running':
+                note = db.execute('SELECT id FROM work_notifications WHERE run_id=?', (task['run_id'],)).fetchone()
+                return {'status': saved[0] if saved else 'cancelled', 'notification_id': note[0] if note else None}
             valid = (current and current["status"] == "running" and current["claim_token"] == task["claim_token"]
                      and current["version"] == task["version"])
             if valid and current["item_id"]:
@@ -284,6 +330,14 @@ class TaskRepository:
             recorded_status = status if valid else "cancelled"
             db.execute("UPDATE work_runs SET status=?,finished_at=?,result=?,error=?,cost_usd=?,raw_output=? WHERE id=?",
                        (recorded_status, stamp, payload, result.error, result.cost_usd, result.raw_output, task["run_id"]))
+            key = 'work:' + task['run_id']
+            # State, compatibility projection and reliable result event commit together.
+            SqliteRunRepository.begin_in(db, key, task['action'], task['id'], stamp)
+            facts = {'run_id': key, 'backend': task['action'], 'task': {k: task[k] for k in ('id','title','action','notify','expires_at','conversation_id')},
+                     'status': recorded_status, 'result': result.payload, 'error': result.error}
+            SqliteRunRepository.finish_in(db, key, RunResult(recorded_status, result.payload, result.error, result.cost_usd,
+                ResultVerifier.classify(task['action'], recorded_status, result.payload)), stamp, facts)
+            SqliteRunRepository.finish_attempt_in(db, key, stamp, recorded_status, result.error, result.cost_usd)
             if not valid:
                 if current and current["status"] == "running" and current["claim_token"] == task["claim_token"]:
                     db.execute("UPDATE work_tasks SET status='cancelled',updated_at=? WHERE id=?", (stamp, task["id"]))

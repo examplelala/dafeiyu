@@ -86,6 +86,24 @@ class UnifiedFishTests(unittest.TestCase):
             self.assertEqual(status, 200)
             self.assertIn('同一个入口', json.loads(raw)['text'])
 
+    def test_hosted_chat_tools_create_once_and_return_real_receipt(self):
+        self.fish.bind_application(self.server.application)
+        def generate(body, **kwargs):
+            self.assertTrue(kwargs['tools'])
+            if isinstance(body['messages'][-1]['content'],list):
+                return {'content':[{'type':'text','text':'已创建提醒。'}],'stop_reason':'end_turn'}
+            return {'content':[{'type':'tool_use','id':'create','name':'create_reminder','input':
+                {'title':'交表','text':'记得交表','at':'2099-01-01T09:00:00+08:00'}}]}
+        body={'messages':[{'role':'user','content':'2099年1月1日九点提醒交表'}],'stream':True}
+        with patch.object(service,'generate',side_effect=generate), patch.object(service,'system_context',return_value='真实上下文'):
+            for _ in range(2):
+                code,raw,kind=self.request('/fish-model/v1/messages',body,{'x-api-key':self.fish.token})
+                self.assertEqual(code,200);self.assertIn('text/event-stream',kind)
+                task=self.server.repository.rows('work_tasks')[0]
+                self.assertIn(task['id'].encode(),raw)
+        self.assertEqual(len(self.server.repository.rows('work_tasks')),1)
+        self.assertEqual(task['conversation_id'],'fish:owner')
+
     def test_exit_leaves_workbench_alive_and_reconnect_can_resume(self):
         class Observer:
             def __init__(self, feed, stop, activity=None): self.stop = stop

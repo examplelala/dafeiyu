@@ -65,6 +65,10 @@ class Store:
                                  "last_progress_event": "TEXT"}.items():
                 if column not in columns:
                     db.execute(f"ALTER TABLE items ADD COLUMN {column} {kind}")
+            from reminder_core.execution.events import init_schema
+            init_schema(db)
+            from core.infrastructure.schema import initialize
+            initialize(db)
 
     @contextlib.contextmanager
     def connect(self):

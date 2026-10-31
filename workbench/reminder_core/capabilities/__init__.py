@@ -37,6 +37,8 @@ class Context:
     service: object
     repository: object
     store: object
+    invocation: object = None
+    communication: object = None
 
 
 _REGISTRY = None

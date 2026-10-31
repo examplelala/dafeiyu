@@ -20,6 +20,9 @@ from reminder_core.manual_trigger import TriggerConflict
 from reminder_core.fish_link import create_service
 from reminder_core.tunnel import TunnelManager
 from reminder_core.autocontinue import AutoContinue, kick_running
+from reminder_core.execution.service import ExecutionService
+from app.application import Application
+from core.infrastructure.pump import MessagePump
 
 
 from app.pages import LOGIN_PAGE
@@ -35,6 +38,12 @@ class Console(ThreadingHTTPServer):
         self.repository = TaskRepository(self.store)
         self.task_service = TaskService(self.repository)
         self.auto = AutoContinue(self.store)
+        self.executions = ExecutionService(self.store)
+        self.application = Application(self.store, self.repository, self.task_service, self.auto, self.executions,
+            launch_work=lambda repo: routes.kick_worker(repo),
+            launch_auto=lambda manager, identity: routes.kick_auto(manager, identity),
+            launch_sync=lambda store: routes.kick_progress_sync(store),
+            can_execute=lambda: os.name == 'nt' or bool(os.environ.get('REMINDER_ALLOW_LINUX_RUN')))
         self.token = secrets.token_urlsafe(32)
         self.remote_password = remote_password
         self.allow_local = allow_local
@@ -46,11 +55,18 @@ class Console(ThreadingHTTPServer):
         self.worker_lock = threading.Lock()
         self._fish = None
         self._fish_lock = threading.Lock()
+        self.message_pump = None
+
+    def start_dispatch(self):
+        if self.message_pump is None:
+            self.message_pump = MessagePump(self.application.flush_notifications)
+            self.message_pump.start()
 
     def fish_service(self):
         with self._fish_lock:
             if self._fish is None:
                 self._fish = create_service()
+                self._fish.bind_application(self.application)
             return self._fish
 
     def tunnel_changed(self, state):
@@ -60,6 +76,8 @@ class Console(ThreadingHTTPServer):
                 (BASE / 'console-runtime.json').write_text(json.dumps(self.runtime, ensure_ascii=False), encoding='utf-8')
 
     def server_close(self):
+        if self.message_pump is not None:
+            self.message_pump.close()
         if self._fish is not None:
             self._fish.close()
         self.tunnel.stop()
@@ -74,13 +92,15 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         sys.stderr.write(f"{self.log_date_time_string()} {self.command} {urllib.parse.urlparse(self.path).path}\n")
 
-    def reply(self, code, payload, content_type="application/json; charset=utf-8"):
+    def reply(self, code, payload, content_type="application/json; charset=utf-8", headers=None):
         body = json.dumps(payload, ensure_ascii=False).encode() if isinstance(payload, (dict, list)) else payload
         self.send_response(code)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
+        for key, value in (headers or {}).items():
+            self.send_header(key, value)
         self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; frame-ancestors 'none'; base-uri 'none'")
         self.end_headers()
         self.wfile.write(body)
@@ -142,6 +162,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.redirect("/login")
         try:
             return routes.get(self, path)
+        except ValueError as exc:
+            self.reply(400, {"error": str(exc)})
         except Exception as exc:
             self.reply(500, {"error": str(exc)})
 
@@ -229,6 +251,7 @@ def main():
     if len(password) < 6:
         raise ValueError("remote-access.key 口令至少需要 6 个字符")
     server = Console(("127.0.0.1", args.port), args.db, password, allow_local=True)
+    server.start_dispatch()
     try:
         server.fish_service().resume_if_running()
     except Exception:

@@ -27,9 +27,9 @@ def rewrite_meme_instruction(content):
           if isinstance(block,dict) and block.get('type')=='text' else block for block in content]
  return content
 
-def generate(body):
+def generate(body, tools=None, context=None, deadline_seconds=50, config=None):
  if not isinstance(body,dict) or not isinstance(body.get('messages'),list):raise ValueError('模型请求缺少 messages')
- config=settings();chain=[config.get('model','cn:deepseek-v4.1-flash')]
+ config=config if config is not None else settings();chain=[config.get('model','cn:deepseek-v4.1-flash')]
  if config.get('fallback_enabled',True):chain+=config.get('fallback_models',[])
  chain=list(dict.fromkeys(chain))
  incoming=body.get('system','')
@@ -37,9 +37,10 @@ def generate(body):
  selected={k:v for k,v in body.items() if k in ('messages','temperature','stop_sequences')}
  selected['messages']=[{**m,'content':rewrite_meme_instruction(m.get('content'))}
                        for m in selected['messages'] if isinstance(m,dict)]
- selected.update(system=(str(incoming)+'\n\n'+system_context())[-35000:],max_tokens=min(2048,max(128,int(body.get('max_tokens',1024)))),stream=False)
+ selected.update(system=(str(incoming)+'\n\n'+(system_context() if context is None else context))[-35000:],max_tokens=min(2048,max(128,int(body.get('max_tokens',1024)))),stream=False)
+ if tools:selected['tools']=tools
  key=(WORKBENCH/'manager.key').read_text(encoding='utf-8-sig').strip()
- last='';deadline=time.monotonic()+50
+ last='';deadline=time.monotonic()+min(50,max(1,deadline_seconds))
  for model in chain:
   if time.monotonic()>=deadline:break
   try:
@@ -47,7 +48,7 @@ def generate(body):
                   {'x-api-key':key,'anthropic-version':'2023-06-01'},timeout=max(1,min(45,deadline-time.monotonic())))
    if result.get('type')=='error' or result.get('error'):
     raise GatewayError(str(result.get('error',{}).get('message','模型未能完成回复'))[:500])
-   if not any(c.get('text','').strip() for c in result.get('content',[]) if c.get('type')=='text'):raise GatewayError('模型没有返回文本')
+   if not any(c.get('text','').strip() for c in result.get('content',[]) if c.get('type')=='text') and not (tools and any(c.get('type')=='tool_use' for c in result.get('content',[]))):raise GatewayError('模型没有返回文本')
    return result
   except urllib.error.HTTPError as exc:
    last='模型接口返回 '+str(exc.code)

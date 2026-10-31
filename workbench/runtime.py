@@ -13,12 +13,24 @@ from reminder_core.scheduler import Scheduler
 from reminder_core.task_service import TaskService
 from reminder_core.worker import Worker
 from reminder_core.notifier import NotificationDispatcher
+from core.application.scenes import ScheduleFlow
 
 
 def components(db=None):
     store = Store(db)
     repository = TaskRepository(store)
     return store, repository, TaskService(repository)
+
+
+def application_components(db=None, launch_ready=True):
+    from app.application import Application
+    from reminder_core.autocontinue import AutoContinue, kick_auto
+    from reminder_core.execution.service import ExecutionService
+    store, repository, tasks = components(db)
+    return Application(store, repository, tasks, AutoContinue(store), ExecutionService(store),
+        launch_work=kick_worker if launch_ready else lambda repo: None,
+        launch_auto=kick_auto, launch_sync=kick_progress_sync,
+        can_execute=lambda: os.name == 'nt' or bool(os.environ.get('REMINDER_ALLOW_LINUX_RUN')))
 
 
 def kick_worker(repository):
@@ -80,7 +92,7 @@ def main():
         result = {"database": str(store.path), "schedules": repository.rows("task_schedules")}
     elif args.command in ("tick", "dispatch"):
         store.release_deferrals()
-        result = Scheduler(repository).tick()
+        result = ScheduleFlow(Scheduler(repository)).run()
         if args.command == "tick":
             result["worker_pid"] = kick_worker(repository)
             from reminder_core.autocontinue import kick_running

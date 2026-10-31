@@ -4,8 +4,9 @@ import json
 from pathlib import Path
 import sys
 
-from runtime import components, kick_worker
+from runtime import application_components
 from reminder_core.contracts import task_request
+from core.contracts import InvocationContext
 
 
 def main():
@@ -20,7 +21,8 @@ def main():
     cancel.add_argument("--task-id", required=True)
     cancel.add_argument("--apply", action="store_true")
     args = parser.parse_args()
-    _, repository, service = components()
+    app = application_components(launch_ready=False)
+    repository, service = app.repository, app.tasks
     if args.command == "list":
         output = {"tasks": repository.rows("work_tasks"), "notifications": repository.rows("work_notifications")}
     elif args.command == "create":
@@ -29,15 +31,16 @@ def main():
         if not args.apply:
             output = {"preview": True, "task": task_request(data)}
         else:
-            task = service.create(data, origin="skill")
+            task = app.create_task(data, InvocationContext('skill'))
             output = {"task": task}
             if args.run_ready and task["status"] == "ready":
+                from runtime import kick_worker
                 output["worker_pid"] = kick_worker(repository)
     else:
         task = repository.get(args.task_id)
         if task is None:
             raise ValueError("任务不存在")
-        output = {"task": service.cancel(args.task_id) if args.apply else task, "preview": not args.apply}
+        output = {"task": app.invoke('task.cancel', {'task_id':args.task_id}, InvocationContext('skill')) if args.apply else task, "preview": not args.apply}
     print(json.dumps({"ok": True, **output}, ensure_ascii=False))
 
 

@@ -151,3 +151,62 @@
 #fish .message p,#fish .message .message-body{font-size:16px;line-height:1.85}
 #fish textarea{font-size:16px;min-height:88px}
 #fish .conversation{min-height:calc(100dvh - 170px)}
+
+/* A stable conversation viewport with a composer that stays in reach. */
+#fish .fish-layout{margin-top:18px;gap:20px}
+#fish .conversation{height:calc(100dvh - 96px);min-height:420px}
+#fish .conversation-head{padding:20px 24px;flex-shrink:0}
+#fish .conversation-title{font-size:21px;margin-bottom:5px}
+#fish .conversation-head .eyebrow{letter-spacing:1px;font-size:10px;margin-bottom:5px}
+#fish .message-history{position:relative;display:flex;flex:1;min-height:0;overflow:hidden}
+#fish .messages{min-height:0;max-height:none;flex:1;padding:24px;scrollbar-gutter:stable}
+#fish .welcome{padding:30px 12px;max-width:480px;margin:auto;line-height:1.9}
+#fish .welcome h2{font-size:20px;margin:16px 0 10px}
+#fish .fish-welcome-avatar{width:64px;height:64px}
+#fish #fish-chat-form{margin:0 18px;border-radius:16px;padding:10px 14px;flex-shrink:0;transition:border-color .16s,box-shadow .16s}
+#fish #fish-message{resize:none;min-height:56px;max-height:180px;padding:2px 0;overflow-y:auto;line-height:1.65}
+#fish .composer-foot{gap:10px;min-height:38px}
+#fish .composer-foot small{flex:1;font-size:11px}
+#fish .composer-count{font-size:10px;color:var(--muted);white-space:nowrap}
+#fish #fish-send{min-width:76px;min-height:36px;padding:7px 13px;border-radius:10px;font-size:12px}
+#fish button:disabled{cursor:default;opacity:.45}
+#fish button[aria-busy=true]{cursor:progress}
+#fish .chat-note{margin:11px 18px 14px;font-size:10px;line-height:1.6;flex-shrink:0}
+#fish .latest-message{position:absolute;right:22px;bottom:12px;padding:8px 13px;border-radius:20px;font-size:12px;color:var(--accent-strong);box-shadow:0 4px 18px #29344e14;background:#fff;z-index:1}
+#fish .presence{display:flex;align-items:center;gap:6px;font-size:11px;color:#4f8773}
+#fish .presence i{width:6px;height:6px;background:#62a48a;border-radius:50%}
+#fish .presence.offline{color:var(--muted)}
+#fish .presence.offline i{background:#a1aabc}
+#fish .fish-aside-toggle{display:none}
+#fish a.event{border-radius:8px;padding:12px 8px;margin:0 -8px;transition:background .16s}
+#fish a.event:hover{background:var(--accent-tint)}
+#fish .events:empty{min-height:60px}
+#fish #fish-memory-status{min-height:1.5em}
+@media(max-width:1100px){#fish .conversation-head{flex-direction:row;align-items:center}#fish .fish-heading-actions{width:auto;justify-content:flex-end}#fish .fish-heading-actions .presence{display:none}}
+@media(max-width:900px){
+  #fish .fish-layout{grid-template-columns:minmax(0,1fr);gap:12px;margin-top:14px}
+  #fish .conversation{height:calc(100dvh - 90px);min-height:min(420px,calc(100dvh - 90px))}
+  #fish .fish-aside-toggle{display:flex;justify-content:space-between;align-items:center;min-height:44px;font-size:12px}
+  #fish .companion-aside{display:none}
+  #fish.aside-expanded .companion-aside{display:grid}
+  #fish .fish-aside-toggle[aria-expanded=true] span{transform:rotate(180deg)}
+}
+@media(max-width:600px){
+  #fish .conversation{border-radius:16px}
+  #fish .conversation-head{padding:14px 16px;gap:10px}
+  #fish .fish-head-avatar{width:38px;height:38px;border-radius:12px}
+  #fish .fish-identity{gap:10px}
+  #fish .conversation-title{font-size:18px}
+  #fish .conversation-head p:last-child{font-size:10px;max-width:210px;line-height:1.6}
+  #fish .fish-heading-actions button{font-size:11px;white-space:nowrap;padding:8px 10px;min-height:36px}
+  #fish .messages{padding:18px 14px}
+  #fish #fish-chat-form{margin:0 10px;padding:9px 11px}
+  #fish .composer-foot small{font-size:9px}
+  #fish .chat-note{font-size:9px;margin:9px 12px 11px}
+  #fish.aside-expanded .companion-aside{display:block}
+  #fish .latest-message{right:14px;font-size:11px}
+}
+@media(max-height:550px){#fish .conversation-head{padding:10px 16px}#fish .conversation-head .eyebrow,#fish .conversation-head p:last-child{display:none}#fish .chat-note{margin:6px}#fish .messages{padding:12px 16px}}
+#fish .fish-identity>div{min-width:0}
+#fish .conversation-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#fish .error{max-height:160px;overflow-y:auto;flex-shrink:0}

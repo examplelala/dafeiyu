@@ -2,7 +2,7 @@
 
 
 def create(ctx, args):
-    return ctx.service.create(args, origin="capability")
+    return ctx.service.create(args, origin="capability", invocation=ctx.invocation)
 
 
 def cancel(ctx, args):

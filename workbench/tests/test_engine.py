@@ -2,6 +2,8 @@ import ast
 import datetime as dt
 import json
 import os
+import shlex
+import subprocess
 from pathlib import Path
 import sys
 import tempfile
@@ -17,6 +19,7 @@ from reminder_core.scheduler import Scheduler
 from reminder_core.task_service import TaskService
 from reminder_core.worker import Worker
 from reminder_core.notifier import NotificationDispatcher, SendError
+from core.channels import feishu as feishu_channel
 from reminder_core.executors import ExecutorRegistry, QueryExecutor, ScanExecutor
 from reminder_core.web_fetcher import public_url, Redirects
 
@@ -136,6 +139,113 @@ class TestTaskEngine(unittest.TestCase):
         dispatcher.flush()
         self.assertEqual(sender.calls, 1)
         self.assertEqual(self.repo.rows("work_notifications")[0]["status"], "unknown")
+
+    def test_real_sender_ambiguous_responses_are_not_retried(self):
+        config = {"enabled": True, "profile": "test", "chat_id": "oc_original"}
+        cases = (
+            subprocess.TimeoutExpired("mock-cli", 45),
+            subprocess.CompletedProcess([], 0, "unreadable response", ""),
+            subprocess.CompletedProcess([], 0, '{"ok":true,"data":[1]}', ""),
+        )
+        for response in cases:
+            with self.subTest(response=type(response).__name__, output=getattr(response, "stdout", None)):
+                task = self.create()
+                self.worker.run_ready()
+                invoke_options = ({"side_effect": response} if isinstance(response, Exception)
+                                  else {"return_value": response})
+                with patch.object(feishu_channel, "load_config", return_value=config), \
+                     patch.object(feishu_channel, "_invoke", **invoke_options) as invoke:
+                    dispatcher = NotificationDispatcher(self.repo, clock=self.clock)
+                    dispatcher.flush()
+                    self.time += dt.timedelta(minutes=3)
+                    dispatcher.flush()
+                invoke.assert_called_once()
+                notification = next(n for n in self.repo.rows("work_notifications")
+                                    if n["task_id"] == task["id"])
+                self.assertEqual(notification["status"], "unknown")
+                self.assertEqual(notification["recipient"], "oc_original")
+
+    def test_real_sender_missing_cli_can_retry_without_reexecuting_task(self):
+        task = self.create()
+        self.worker.run_ready()
+        config = {"enabled": True, "profile": "test", "chat_id": "oc_original"}
+        response = subprocess.CompletedProcess([], 0, '{"ok":true,"data":{"message_id":"om_sent"}}', "")
+        with patch.object(feishu_channel, "load_config", return_value=config), \
+             patch.object(feishu_channel, "_invoke", side_effect=[FileNotFoundError("mock-cli"), response]) as invoke:
+            dispatcher = NotificationDispatcher(self.repo, clock=self.clock)
+            dispatcher.flush()
+            self.assertEqual(self.repo.rows("work_notifications")[0]["status"], "retry")
+            self.time += dt.timedelta(minutes=3)
+            dispatcher.flush()
+        self.assertEqual(invoke.call_count, 2)
+        self.assertEqual(self.executor.calls, 1)
+        notification = self.repo.rows("work_notifications")[0]
+        self.assertEqual(notification["task_id"], task["id"])
+        self.assertEqual(notification["status"], "sent")
+
+    def test_real_sender_stops_if_binding_changes_after_recipient_check(self):
+        self.create()
+        self.worker.run_ready()
+        original = {"enabled": True, "profile": "test", "chat_id": "oc_original"}
+        changed = original | {"chat_id": "oc_other"}
+        with patch.object(feishu_channel, "load_config", side_effect=[original, changed]), \
+             patch.object(feishu_channel, "_invoke") as invoke:
+            NotificationDispatcher(self.repo, clock=self.clock).flush()
+        invoke.assert_not_called()
+        notification = self.repo.rows("work_notifications")[0]
+        self.assertEqual(notification["status"], "unknown")
+        self.assertEqual(notification["recipient"], "oc_original")
+
+    def test_real_sender_sends_with_the_validated_binding_snapshot(self):
+        self.create()
+        self.worker.run_ready()
+        original = {"enabled": True, "profile": "test", "chat_id": "oc_original"}
+        changed = original | {"chat_id": "oc_other"}
+        response = subprocess.CompletedProcess([], 0, '{"ok":true,"data":{"message_id":"om_sent"}}', "")
+        with patch.object(feishu_channel, "load_config", side_effect=[original, original, changed]) as load, \
+             patch.object(feishu_channel, "_invoke", return_value=response) as invoke:
+            NotificationDispatcher(self.repo, clock=self.clock).flush()
+        self.assertEqual(load.call_count, 2)
+        argv = invoke.call_args.args[0]
+        if argv[0] == "wsl.exe":
+            argv = shlex.split(argv[-1])[1:]
+        self.assertEqual(argv[argv.index("--chat-id") + 1], "oc_original")
+        notification = self.repo.rows("work_notifications")[0]
+        self.assertEqual(notification["recipient"], "oc_original")
+        self.assertEqual(notification["message_id"], "om_sent")
+        self.assertEqual(notification["status"], "sent")
+
+    def test_scheduled_scan_failure_retries_after_thirty_minutes_then_stops(self):
+        self.repo.seed_scan_schedule(self.time - dt.timedelta(days=1))
+        # Preview keeps the real scheduling/worker lifecycle without external writes.
+        with self.store.connect() as db:
+            db.execute("UPDATE task_schedules SET params=? WHERE id='nightly-scan'",
+                       (json.dumps({"apply": False}),))
+        self.scheduler.tick()
+        task = self.repo.rows("work_tasks")[0]
+        executor = FakeExecutor(ExecutionResult(False, error="gateway down"))
+        worker = Worker(self.repo, self.service, ExecutorRegistry({"scan": executor}), self.clock)
+        worker.run_ready()
+        failed = self.repo.get(task["id"])
+        self.assertEqual(failed["status"], "retry")
+        self.assertEqual(failed["attempts"], 1)
+        self.assertEqual(failed["execute_at"], (self.time + dt.timedelta(minutes=30)).isoformat(timespec="seconds"))
+        self.time += dt.timedelta(minutes=29)
+        self.scheduler.tick()
+        worker.run_ready()
+        self.assertEqual(executor.calls, 1)
+        self.time += dt.timedelta(minutes=1)
+        self.scheduler.tick()
+        worker.run_ready()
+        failed = self.repo.get(task["id"])
+        self.assertEqual(failed["status"], "failed")
+        self.assertEqual(failed["attempts"], 2)
+        self.time += dt.timedelta(hours=1)
+        self.scheduler.tick()
+        worker.run_ready()
+        self.assertEqual(executor.calls, 2)
+        self.assertEqual(len(self.repo.rows("work_runs")), 2)
+        self.assertFalse(self.repo.rows("work_notifications"))
 
     def test_query_retries_then_reports_failure_once(self):
         self.executor.result = ExecutionResult(False, {"status": "failed", "summary": "查询失败"}, error="offline", retryable=True)

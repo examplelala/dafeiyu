@@ -184,6 +184,10 @@ class TestAutoContinue(unittest.TestCase):
              patch("reminder_core.autocontinue.claude_command", return_value=[sys.executable, str(script)]):
             result = execute_turn(self.manager, task, turn_id)
             self.assertEqual(result["result"], "persisted answer")
+            with self.store.connect() as db:
+                events = [dict(r) for r in db.execute('SELECT * FROM execution_events WHERE run_key=? ORDER BY seq', ('auto:' + turn_id,))]
+            self.assertEqual([event['title'] for event in events], ['启动执行后端', '启动执行后端', '执行后端已连接', '执行后端返回'])
+            self.assertEqual(events[-1]['status'], 'completed')
             self.assertEqual(self.manager.get(task["id"])["initialized"], 1)
             script.write_text("import sys,time\nsys.stdin.read()\ntime.sleep(60)\n", encoding="utf-8")
             import threading

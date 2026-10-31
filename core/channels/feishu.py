@@ -108,11 +108,18 @@ def _call(args, key, run, config, timeout=45):
     if key:
         args += ["--idempotency-key", _idempotency(key)]
     args += ["--json"]
-    process = _invoke(cli_command(config["profile"], args), run, timeout)
-    envelope = envelope_from(process.stdout, process.stderr)
+    try:
+        process = _invoke(cli_command(config["profile"], args), run, timeout)
+    except subprocess.TimeoutExpired as exc:
+        raise SendError("发送超时，结果待核对", uncertain=True) from exc
+    # Once the CLI has run, an unreadable response cannot prove the send failed.
+    try:
+        envelope = envelope_from(process.stdout, process.stderr)
+        message_id = _message_id(envelope)
+    except (RuntimeError, ValueError, TypeError, AttributeError) as exc:
+        raise SendError("发送响应无法解析，结果待核对", uncertain=True) from exc
     if process.returncode or envelope.get("ok") is not True:
         raise SendError(_error(envelope) or "飞书拒绝了这次发送", uncertain=True)
-    message_id = _message_id(envelope)
     if not message_id:
         raise SendError("发送响应未返回消息 ID，结果待核对", uncertain=True)
     return Receipt("feishu", message_id,
