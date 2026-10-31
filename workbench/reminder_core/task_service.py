@@ -94,7 +94,8 @@ class TaskService:
             if can_apply:
                 from .followups import create, say_request
                 result["followups"] = create(self, execution.payload["plan"].get("followups", []),
-                                             params["config"], self.clock())
+                                             params["config"], self.clock(),
+                                             candidates=execution.payload["plan"].get("candidates", []))
                 said = execution.payload["plan"].get("say") or ""
                 result["say"] = None
                 if said:

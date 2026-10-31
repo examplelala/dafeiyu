@@ -23,11 +23,17 @@ def reserve(store, item, run_id, config, stamp):
         state = db.execute("SELECT status FROM items WHERE item_id=?", (item["item_id"],)).fetchone()
         if state and state["status"] != "open":
             return None, "事项已经完成或忽略"
-        existing = db.execute("SELECT * FROM reminders WHERE item_id=? AND status IN "
-                              "('scheduled','legacy','creating','uncertain') LIMIT 1", (item["item_id"],)).fetchone()
-        if existing:
-            return None, "已有提醒记录" + ("，创建结果待核对，未自动重建" if existing["status"] in ("creating", "uncertain") else "")
-        day = parse_time(item["notify_at"]).date().isoformat()
+        target = parse_time(item["notify_at"])
+        day = target.date().isoformat()
+        existing = [dict(r) for r in db.execute(
+            "SELECT * FROM reminders WHERE item_id=? AND status IN "
+            "('scheduled','legacy','creating','uncertain')", (item["item_id"],))]
+        # Past reminders are history, not an active reservation. Same-target-day
+        # reminders still block duplicates, as does any reminder in the future.
+        blocking = next((r for r in existing
+                         if parse_time(r["notify_at"]) >= stamp or r["notify_at"][:10] == day), None)
+        if blocking:
+            return None, "已有提醒记录" + ("，创建结果待核对，未自动重建" if blocking["status"] in ("creating", "uncertain") else "")
         count = db.execute("SELECT count(*) FROM reminders WHERE substr(notify_at,1,10)=? "
                            "AND status IN ('scheduled','legacy','creating','uncertain')", (day,)).fetchone()[0]
         if count >= config["daily_limit"]:
@@ -83,8 +89,13 @@ def process_plan(store, run_id, plan, config, apply, stamp=None, create_fn=creat
             if not apply:
                 # Read-only preview uses the same frequency and dedup rules.
                 with store.connect() as db:
-                    existing = db.execute("SELECT 1 FROM reminders WHERE item_id=? AND status IN "
-                                          "('scheduled','legacy','creating','uncertain')", (item["item_id"],)).fetchone()
+                    target_day = parse_time(item["notify_at"]).date().isoformat()
+                    existing = any(
+                        parse_time(row["notify_at"]) >= stamp or row["notify_at"][:10] == target_day
+                        for row in db.execute(
+                            "SELECT notify_at FROM reminders WHERE item_id=? AND status IN "
+                            "('scheduled','legacy','creating','uncertain')", (item["item_id"],))
+                    )
                 if existing:
                     result["skipped"].append({"item_id": item["item_id"], "reason": "已有提醒记录"})
                 continue

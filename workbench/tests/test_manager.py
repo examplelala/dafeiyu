@@ -69,6 +69,17 @@ class TestStoreAndRunner(unittest.TestCase):
         self.assertEqual(len(self.process([item()])["created"]), 0)
         self.assertEqual(len(self.created), 1)
 
+    def test_past_reminder_does_not_block_a_later_day(self):
+        self.assertEqual(len(self.process([item("job:one", "2026-10-26T10:00:00+08:00")])["created"]), 1)
+        later = STAMP + dt.timedelta(days=2)
+        result = runner.process_plan(
+            self.store, self.run_id,
+            {"candidates": [item("job:one", "2026-10-28T10:00:00+08:00")], "state_updates": []},
+            self.config, True, later, self.create)
+        self.assertEqual(len(result["created"]), 1)
+        self.assertEqual(len(self.created), 2)
+        self.assertEqual(len(self.store.list_rows("reminders")), 2)
+
     def test_daily_limit_persists_between_runs(self):
         self.process([item("job:a"), item("job:b")])
         result = self.process([item("job:c")])

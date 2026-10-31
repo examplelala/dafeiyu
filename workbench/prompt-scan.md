@@ -14,6 +14,7 @@ followups 是"检查之后要替用户做的事"，默认 []，最多输出 6 �
 - {"kind":"search","at":"2026-11-01T09:00:00+08:00","title":"复查公告","question":"四川农商联合银行 2027 校招正式公告是否发布？","sources":["https://example.com/notice"]}
 约束：at 必须晚于当前时间 5 分钟、在 horizon_hours 内，并且落在 notify_start_hour（含）到 notify_end_hour（不含）。
 remind 用于"到点发一条提醒"，search 用于"到点再查一次并汇报"。不要为已经安排的日历提醒重复造 followup；
+如果 followup 对应本轮 candidates 或持久台账中的已有事项，必须填写该事项的 item_id；只有确实独立于任何事项时才省略。
 没有明确必要时保持 []。标题不超过 300 字，提醒正文不超过 600 字，查询问题不超过 1000 字，来源 1–5 个公开 HTTP/HTTPS 链接。
 
 say 是"现在就该说一句"（可选，字符串，≤600 字）：当检查结果里有必须立刻告诉用户的事（例如今天就要截止、

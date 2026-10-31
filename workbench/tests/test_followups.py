@@ -85,6 +85,18 @@ class CreateTests(unittest.TestCase):
         self.assertEqual(first["created"][0]["task_id"], second["created"][0]["task_id"])
         self.assertEqual(len(self.repo.rows("work_tasks")), 1)
 
+    def test_followup_inherits_the_only_matching_candidate_item(self):
+        with self.store.connect() as db:
+            db.execute("INSERT INTO items(item_id,title,status,created_at,updated_at) VALUES(?,?,?,?,?)",
+                       ("job:rcu", "复查四川农商联合银行2027校招正式公告及成都本部科技岗",
+                        "open", BASE.isoformat(), BASE.isoformat()))
+        followup = {**SEARCH, "title": "复查四川农商联合银行2027校招公告"}
+        candidates = [{"item_id": "job:rcu", "title": "复查四川农商联合银行2027校招正式公告及成都本部科技岗"}]
+        result = create(self.service, [followup], CONFIG, BASE, candidates=candidates)
+        self.assertEqual(len(result["created"]), 1)
+        task = self.repo.rows("work_tasks")[0]
+        self.assertEqual(task["item_id"], "job:rcu")
+
 
 class DedupTests(unittest.TestCase):
     def setUp(self):

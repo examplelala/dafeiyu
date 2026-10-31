@@ -4,6 +4,8 @@ Pure validation plus a thin creation wrapper: the planner may propose at most
 MAX_PER_RUN actions per run, and Python decides whether they are acceptable.
 """
 import datetime as dt
+import os
+import re
 import uuid
 from urllib.parse import urlsplit
 
@@ -12,6 +14,30 @@ from .settings import parse_time
 MAX_PER_RUN = 2
 MIN_LEAD = dt.timedelta(minutes=5)
 FIELDS = {"kind", "at", "title", "text", "question", "sources", "item_id"}
+
+
+def _title_key(value):
+    return re.sub(r"[\s:：,，。.!！?？;；‘’“”\"'（）()\[\]【】《》<>/\\|_-]+", "", value or "")
+
+
+def _infer_item_id(title, candidates):
+    """Link an omitted follow-up id only when one candidate is unambiguous."""
+    target = _title_key(title)
+    if len(target) < 8 or not isinstance(candidates, list):
+        return None
+    matches = {}
+    for candidate in candidates:
+        if not isinstance(candidate, dict):
+            continue
+        item_id, candidate_title = candidate.get("item_id"), candidate.get("title")
+        if not isinstance(item_id, str) or not item_id or not isinstance(candidate_title, str):
+            continue
+        other = _title_key(candidate_title)
+        prefix = os.path.commonprefix([target, other])
+        if other and (target in other or other in target or
+                      (len(prefix) >= 8 and len(prefix) / min(len(target), len(other)) >= 0.6)):
+            matches[item_id] = candidate_title
+    return next(iter(matches)) if len(matches) == 1 else None
 
 
 def _one(raw, config, stamp):
@@ -106,9 +132,14 @@ def say_request(run_id, text, stamp):
             "max_attempts": 1, "request_key": key}
 
 
-def create(service, items, config, stamp, limit=MAX_PER_RUN):
+def create(service, items, config, stamp, limit=MAX_PER_RUN, candidates=None):
     """Create delayed tasks through TaskService; duplicates return the first one."""
     accepted, skipped = validate(items, config, stamp, limit)
+    for item in accepted:
+        if not item.get("item_id"):
+            item["item_id"] = _infer_item_id(item["title"], candidates)
+        if not item.get("item_id"):
+            item.pop("item_id", None)
     created = []
     for item in accepted:
         try:
