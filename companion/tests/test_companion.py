@@ -18,6 +18,12 @@ class CompanionTests(unittest.TestCase):
   self.assertEqual(common.memory()['name'],'小蓝')
   with self.assertRaises(ValueError):common.save_memory({'name':''})
   with self.assertRaises(ValueError):common.save_memory({'apiKey':'no'})
+ def test_context_describes_tool_backed_execution_without_denying_it(self):
+  with patch.object(context,'snapshot',return_value=self.data()),patch.object(context,'memory',return_value=common.DEFAULT_MEMORY):
+   text=context.system_context()
+  self.assertIn('如果本次请求提供了业务工具',text)
+  self.assertIn('只有在工具返回真实编号和状态后',text)
+  self.assertNotIn('你无法通过这次聊天更改任务',text)
  def test_first_snapshot_no_historical_broadcast_then_once_per_new_result(self):
   data=self.data();data['runs']=[{'id':'old','status':'failed','task_id':'t','error':'old error','result':'{}'}]
   self.feed.observe(data);self.assertEqual(self.feed.rows(),[])
