@@ -9,6 +9,7 @@ from reminder_core.fish_link import fish_request
 from reminder_core.autocontinue import kick_auto
 from reminder_core.model_fallback import ModelFallback
 from reminder_core.dashboard import execution_metrics
+from reminder_core.timeline import build as build_timeline
 from reminder_core import capabilities as caps
 from .pages import LOGIN_PAGE
 
@@ -38,6 +39,10 @@ def get(handler, path):
         return handler.reply(200, handler.server.executions.list(
             kind=value('kind', 'all'), status=value('status', 'all'),
             query=value('q', ''), limit=int(value('limit', '200'))))
+    if path == '/api/timeline':
+        params = urllib.parse.parse_qs(urllib.parse.urlsplit(handler.path).query)
+        days = int(params.get('days', ['30'])[0])
+        return handler.reply(200, build_timeline(handler.server.store, days=days))
     if path.startswith('/api/activity/'):
         parts = path[len('/api/activity/'):].split('/')
         key = urllib.parse.unquote(parts[0])
@@ -90,6 +95,8 @@ def get(handler, path):
              "/app.js": ("app.js", "application/javascript; charset=utf-8"),
              "/execution.js": ("execution.js", "application/javascript; charset=utf-8"),
              "/execution.css": ("execution.css", "text/css; charset=utf-8"),
+             "/timeline.js": ("timeline.js", "application/javascript; charset=utf-8"),
+             "/timeline.css": ("timeline.css", "text/css; charset=utf-8"),
              "/time-view.js": ("time-view.js", "application/javascript; charset=utf-8"),
              "/style.css": ("style.css", "text/css; charset=utf-8"),
              "/theme.css": ("theme.css", "text/css; charset=utf-8"),

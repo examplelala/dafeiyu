@@ -272,6 +272,16 @@ class TestExecutionHTTP(unittest.TestCase):
         for asset in ('/execution.js', '/execution.css'):
             self.assertEqual(self.request(asset)[0], 200)
 
+    def test_timeline_route_and_assets(self):
+        status, raw, _ = self.request('/api/timeline?days=30')
+        self.assertEqual(status, 200)
+        payload = json.loads(raw)
+        self.assertEqual(payload['days'], 30)
+        self.assertIn('events', payload)
+        self.assertEqual(self.request('/api/timeline?days=0')[0], 400)
+        for asset in ('/timeline.js', '/timeline.css'):
+            self.assertEqual(self.request(asset)[0], 200)
+
     def test_runtime_messages_and_acceptance_use_authenticated_application_boundary(self):
         task=self.server.task_service.create({'title':'提醒','action':'notify','text':'交表'})
         Worker(self.server.repository,self.server.task_service).run_ready()

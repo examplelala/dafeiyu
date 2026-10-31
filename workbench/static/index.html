@@ -5,7 +5,7 @@
   <meta name="reminder-token" content="{{TOKEN}}">
   <title>工作台 · 大肥鱼</title>
   <link rel="icon" href="/brand.png" type="image/png">
-  <link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/dashboard.css"><link rel="stylesheet" href="/fish.css"><link rel="stylesheet" href="/theme.css"><link rel="stylesheet" href="/execution.css"><script src="/time-view.js" defer></script><script src="/app.js" defer></script><script src="/execution.js" defer></script><script src="/fish-entry.js" defer></script><script src="/fish-markdown.js" defer></script><script src="/fish.js" defer></script>
+  <link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/dashboard.css"><link rel="stylesheet" href="/fish.css"><link rel="stylesheet" href="/theme.css"><link rel="stylesheet" href="/execution.css"><link rel="stylesheet" href="/timeline.css"><script src="/time-view.js" defer></script><script src="/app.js" defer></script><script src="/execution.js" defer></script><script src="/timeline.js" defer></script><script src="/fish-entry.js" defer></script><script src="/fish-markdown.js" defer></script><script src="/fish.js" defer></script>
 </head>
 <body class="workbench-page">
 <button id="nav-scrim" class="nav-scrim" aria-label="关闭导航" tabindex="-1"></button>
@@ -17,6 +17,7 @@
     <button class="nav fish-nav" data-view="fish"><img src="/brand.png" width="20" height="20" alt="">小鱼</button>
     <button class="nav active" data-view="overview" aria-current="page"><span data-icon="home"></span>工作台</button>
     <button class="nav" data-view="items"><span data-icon="check"></span>事项</button>
+    <button class="nav" data-view="timeline"><span data-icon="clock"></span>时间线</button>
     <button class="nav" data-view="work"><span data-icon="clock"></span>定时任务</button>
     <button class="nav" data-view="auto"><span data-icon="refresh"></span>AI 任务</button>
     <button class="nav" data-view="activity"><span data-icon="history"></span>执行记录</button>
@@ -79,6 +80,24 @@
   <section id="items" class="view" hidden>
     <div id="item-timing-summary" class="timing-summary"></div>
     <article class="panel"><div class="list-toolbar"><span id="item-count" class="muted"></span><div class="toolbar-fields"><select id="item-filter" aria-label="筛选事项"><option value="following">跟进中</option><option value="completed">已完成</option><option value="all">全部事项</option></select><input id="item-search" type="search" placeholder="搜索事项" aria-label="搜索事项"></div></div><div class="table-wrap"><table><thead><tr><th>事项</th><th>跟进状态</th><th>下次提醒</th><th>事项日期</th><th>操作</th><th></th></tr></thead><tbody id="items-body"></tbody></table></div></article>
+  </section>
+  <section id="timeline" class="view" hidden>
+    <p class="timeline-intro">把事项截止、提醒、定时任务和周期计划放在同一条未来时间线上。这里只负责查看，操作会回到对应模块。</p>
+    <article class="panel">
+      <div class="list-toolbar timeline-toolbar">
+        <span id="timeline-count" class="muted" role="status">正在读取…</span>
+        <div class="toolbar-fields">
+          <div class="timeline-filters" aria-label="筛选时间线来源">
+            <button class="selected" type="button" data-timeline-filter="all" aria-pressed="true">全部</button>
+            <button type="button" data-timeline-filter="items" aria-pressed="false">事项与提醒</button>
+            <button type="button" data-timeline-filter="tasks" aria-pressed="false">定时执行</button>
+          </div>
+          <select id="timeline-range" aria-label="时间范围"><option value="7">未来 7 天</option><option value="30" selected>未来 30 天</option><option value="90">未来 90 天</option></select>
+          <button class="button secondary compact" id="timeline-refresh" type="button">刷新</button>
+        </div>
+      </div>
+      <div id="timeline-body" class="timeline-body"><div class="timeline-loading"><span class="loading-indicator" aria-hidden="true"></span>正在整理时间线…</div></div>
+    </article>
   </section>
   <section id="runs" class="view" hidden><details id="attention-panel" class="panel issue-archive" hidden><summary><span>运行异常 <span id="count-failed"></span></span><small>任务、通知及同步异常 · 展开查看</small><span data-icon="chevron"></span></summary><div id="attention-list"></div></details><article class="panel"><div class="list-toolbar"><span id="count-runs" class="muted"></span><select id="run-filter" aria-label="筛选运行结果"><option value="all">全部运行</option><option value="issues">异常记录</option><option value="apply">正式执行</option><option value="preview">仅预览</option></select></div><div class="table-wrap"><table><thead><tr><th>运行时间</th><th>模式</th><th>执行结果</th><th>新增提醒</th><th class="action-column"></th></tr></thead><tbody id="runs-body"></tbody></table></div></article></section>
   <section id="settings" class="view" hidden>
