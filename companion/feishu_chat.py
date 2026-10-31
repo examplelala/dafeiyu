@@ -114,7 +114,7 @@ class FeishuChatBridge(threading.Thread):
         if self.stop.is_set():
             return True
         try:
-            receipt = feishu_channel.reply_text(
+            receipt = feishu_channel.reply_markdown(
                 mid, reply, 'reply:'+mid, run=self._run_cli,
                 config={'enabled': True, 'profile': self.profile, 'chat_id': self.chat}).message_id
         except Exception as exc:

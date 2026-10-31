@@ -46,6 +46,14 @@ class FeishuChannelTests(unittest.TestCase):
         feishu.reply_text("om_in", "你好", "k", run=run, config=CONFIG)
         self.assertIn("+messages-reply", run.argv)
         self.assertIn("om_in", run.argv)
+        self.assertIn("--text", run.argv)
+
+    def test_markdown_reply_uses_post_conversion_flag(self):
+        run = Recorder()
+        feishu.reply_markdown("om_in", "## 结论\n\n- 已完成", "k", run=run, config=CONFIG)
+        self.assertIn("+messages-reply", run.argv)
+        self.assertIn("--markdown", run.argv)
+        self.assertNotIn("--text", run.argv)
 
     def test_rejected_envelope_is_uncertain(self):
         run = Recorder({"ok": False, "error": {"type": "api", "message": "boom"}}, code=1)

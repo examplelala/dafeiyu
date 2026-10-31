@@ -41,11 +41,23 @@ class FeishuChatTests(unittest.TestCase):
         self.assertIn('cli_test',args)
         self.assertIn('bot',args)
         self.assertIn('om_input',args)
+        self.assertIn('--markdown',args)
         self.assertIn('在的，我是小鱼。',args)
         key=args[args.index('--idempotency-key')+1]
         self.assertLessEqual(len(key),50)
         self.assertEqual(self.state(),('replied','在的，我是小鱼。','om_reply'))
         self.note.assert_called_once()
+
+    def test_markdown_reply_preserves_the_generated_text(self):
+        markdown='## 结论\n\n- 第一项\n- 第二项'
+        self.pet.chat.return_value={'ok':True,'text':markdown}
+        self.assertTrue(self.bridge.handle(self.event))
+        args=self.send.call_args.args[0]
+        if args[0]=='wsl.exe':
+            args=shlex.split(args[-1])[1:]
+        self.assertIn('--markdown',args)
+        self.assertNotIn('--text',args)
+        self.assertIn(markdown,args)
 
     def test_envelope_survives_wsl_warning_on_stderr(self):
         self.assertEqual(envelope_from('', 'w\x00s\x00l\x00: warning\n{"ok":true,"data":{}}'),

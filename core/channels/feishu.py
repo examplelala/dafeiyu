@@ -142,3 +142,13 @@ def reply_text(message_id, text, key="", run=None, config=None):
     args = ["im", "+messages-reply", "--as", "bot", "--message-id",
             message_id, "--text", text.strip()[:1800]]
     return _call(args, key, run, config)
+
+
+def reply_markdown(message_id, text, key="", run=None, config=None):
+    """Reply as a Feishu post converted from Markdown by lark-cli."""
+    if not isinstance(text, str) or not text.strip():
+        raise SendError("回复内容为空")
+    config = config or load_config()
+    args = ["im", "+messages-reply", "--as", "bot", "--message-id",
+            message_id, "--markdown", text.strip()[:1800]]
+    return _call(args, key, run, config)
