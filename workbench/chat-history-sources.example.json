@@ -1,0 +1,16 @@
+[
+  {
+    "module": "codex",
+    "kind": "codex",
+    "path": "/home/your-user/.codex/sessions",
+    "environment": "wsl",
+    "label": "Codex"
+  },
+  {
+    "module": "claude",
+    "kind": "claude",
+    "path": "/mnt/c/Users/your-user/.claude/projects",
+    "environment": "windows",
+    "label": "Windows Claude Code"
+  }
+]

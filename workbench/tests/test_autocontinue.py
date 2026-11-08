@@ -22,7 +22,7 @@ class TestAutoContinue(unittest.TestCase):
         self.manager = AutoContinue(self.store)
 
     def create(self, **fields):
-        return self.manager.create({"title": "论文推进", "prompt": "检查并推进工作", "cwd": str(self.base), **fields})
+        return self.manager.create({"title": "论文推进", "prompt": "检查并推进工作", "cwd": str(self.base), "judge_enabled": False, **fields})
 
     def test_same_session_and_model_across_turns_and_settings_changes(self):
         task = self.create(max_rounds=2)

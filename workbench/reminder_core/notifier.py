@@ -43,8 +43,8 @@ class FeishuSelfSender:
         if config.get("chat_id") != notification.recipient:
             raise SendError("收件会话发生变化，未向其他会话发送", uncertain=True)
         # Validate and send with one snapshot; send_text must not reload a new target.
-        receipt = self.channel.send_text(notification.text, notification.idempotency_key,
-                                         config=config)
+        receipt = self.channel.send_card(notification.text, notification.idempotency_key,
+                                         metadata=notification.metadata, config=config)
         return Receipt(receipt.message_id, notification.recipient)
 
 
@@ -90,6 +90,61 @@ class NotificationDispatcher:
                     if legacy:
                         key = legacy['dedup_key']
                     db.execute('UPDATE work_notifications SET recipient=? WHERE id=? AND recipient IS NULL', (recipient, row['legacy_id']))
-            receipt = self.sender.send(Notification(row['legacy_id'] or row['id'], row['text'], key, recipient))
+            metadata = {k: row.get(k, '') for k in ('kind', 'title', 'task_id', 'run_id', 'source', 'url')}
+            metadata['created_at'] = row.get('message_created_at', '')
+            if row['kind'] == 'direct':
+                metadata['card_type'] = 'feedback'  # An explicit outgoing note is not native daily chat.
+            if row['run_id'].startswith('auto:'):
+                metadata['card_type'] = 'task'
+            elif row['run_id'].startswith('work:') and row['kind'] != 'reminder':
+                with self.repository.store.connect() as db:
+                    task = db.execute('SELECT action FROM work_tasks WHERE id=?', (row['task_id'],)).fetchone()
+                if task and task['action'] == 'query':
+                    metadata['card_type'] = 'query'
+            if row['run_id']:
+                with self.repository.store.connect() as db:
+                    run = db.execute('SELECT status,result,error FROM runtime_runs WHERE id=?', (row['run_id'],)).fetchone()
+                if run:
+                    metadata['status'] = run['status']
+                    try:
+                        result = json.loads(run['result'] or '{}')
+                    except (ValueError, TypeError):
+                        result = {}
+                    if not isinstance(result, dict):
+                        result = {}
+                    # Query payloads distinguish found/not_found/uncertain; the
+                    # runtime status alone would render "uncertain" as success.
+                    if result.get('status') in ('found', 'not_found', 'uncertain', 'failed', 'expired'):
+                        metadata['outcome'] = result['status']
+                    if row['run_id'].startswith('auto:'):
+                        detail = result.get('text', '')
+                        if isinstance(detail, str) and detail.strip():
+                            metadata['details'] = [{'title': '本轮交付与验收记录', 'text': detail}]
+                    if run['error']:
+                        metadata.setdefault('details', []).append({'title': '异常详情', 'text': run['error']})
+            source = row.get('source') or ''
+            if source.startswith('agent-judge-question:'):
+                question_id = source.split(':', 1)[1]
+                with self.repository.store.connect() as db:
+                    question = db.execute('SELECT q.*,r.summary FROM agent_questions q JOIN agent_reviews r ON r.id=q.review_id WHERE q.id=? AND q.task_id=?', (question_id, row['task_id'])).fetchone()
+                if not question or question['state'] != 'open':
+                    return DeliveryReceipt('feishu', status='cancelled')
+                metadata.update(card_type='judge', status='waiting_user', judge_question_id=question_id)
+                with self.repository.store.connect() as db:
+                    task = db.execute('SELECT rounds,max_rounds FROM auto_tasks WHERE id=?', (row['task_id'],)).fetchone()
+                metadata['rounds_exhausted'] = bool(task and task['rounds'] >= task['max_rounds'])
+                metadata.update(judge_question=question['question'], judge_options=json.loads(question['options']), judge_recommendation=question['recommendation'])
+                metadata['details'] = [{'title': '判断依据', 'text': question['summary']}] if question['summary'] else []
+            elif source.startswith('agent-judge-result:'):
+                with self.repository.store.connect() as db:
+                    review = db.execute('SELECT decision FROM agent_reviews WHERE id=?', (source.split(':', 1)[1],)).fetchone()
+                metadata.update(card_type='judge', status='goal_completed' if review and review['decision'] == 'complete' else 'round_limit')
+            elif source.startswith('agent-judge-error:'):
+                metadata.update(card_type='judge', status='failed')
+            elif source == 'agent-launch':
+                with self.repository.store.connect() as db:
+                    task = db.execute('SELECT status FROM auto_tasks WHERE id=?', (row['task_id'],)).fetchone()
+                metadata.update(card_type='task', status=task['status'] if task else '')
+            receipt = self.sender.send(Notification(row['legacy_id'] or row['id'], row['text'], key, recipient, metadata))
             return DeliveryReceipt('feishu', receipt.message_id, receipt.recipient)
         return DeliveryService(communication, {'feishu': send}).flush('feishu', limit, quiet=self.quiet())

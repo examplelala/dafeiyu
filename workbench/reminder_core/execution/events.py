@@ -36,19 +36,26 @@ def init_schema(db):
 
 
 class Recorder:
-    def __init__(self, store, run_key, clock=now):
+    def __init__(self, store, run_key, clock=now, on_event=None):
         self.store, self.run_key, self.clock = store, run_key, clock
+        self.on_event = on_event
 
     def emit(self, title, status='completed', data=None, step_id=None, event_key=None):
         step_id = step_id or uuid.uuid4().hex
+        inserted = 0
         try:
             with self.store.connect() as db:
-                db.execute('''INSERT OR IGNORE INTO execution_events
+                inserted = db.execute('''INSERT OR IGNORE INTO execution_events
                     (run_key,event_key,step_id,title,status,at,data) VALUES(?,?,?,?,?,?,?)''',
                     (self.run_key, event_key or uuid.uuid4().hex, step_id, title, status,
-                     self.clock(), json.dumps(public_data(data or {}), ensure_ascii=False)))
+                     self.clock(), json.dumps(public_data(data or {}), ensure_ascii=False))).rowcount
         except Exception:
             LOG.exception('Could not record execution evidence for %s', self.run_key)
+        if inserted and self.on_event is not None:
+            try:
+                self.on_event(title, status=status, data=data, step_id=step_id, event_key=event_key)
+            except Exception:
+                LOG.exception('Could not mirror execution evidence for %s', self.run_key)
         return step_id
 
 

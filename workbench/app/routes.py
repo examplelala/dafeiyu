@@ -12,6 +12,9 @@ from reminder_core.dashboard import execution_metrics
 from reminder_core.timeline import build as build_timeline
 from reminder_core import capabilities as caps
 from .pages import LOGIN_PAGE
+from .assets import serve_asset, version_links
+from .state import page_state
+from . import agent_chat, agent_avatars
 
 
 def capability_context(server):
@@ -26,6 +29,43 @@ def get(handler, path):
     if path in ('/api/fish/state','/api/fish/history'):
         try:return handler.reply(200, fish_request(path.rsplit('/',1)[-1], service=handler.server.fish_service()))
         except RuntimeError as exc:return handler.reply(503, {'error':str(exc)})
+    if path == '/api/agents' or path.startswith('/api/agents/'):
+        # serve.Handler enforces the configured host and authenticated session.
+        # Agent chats use the same owner login as the rest of the workbench.
+        parts = path[len('/api/agents'):].strip('/').split('/')
+        if not parts or parts == ['']:
+            return handler.reply(200, {'agents': agent_chat.list_agents()})
+        try:
+            if len(parts) == 2 and parts[1] == 'avatar':
+                body, content_type = agent_avatars.avatar(agent_chat.agent(parts[0])['project'])
+                return handler.reply(200, body, content_type,
+                    headers={'Cache-Control': 'private, max-age=3600'})
+            if len(parts) == 2 and parts[1] == 'state':
+                return handler.reply(200, agent_chat.state(parts[0]))
+            if len(parts) == 2 and parts[1] == 'messages':
+                params = urllib.parse.parse_qs(urllib.parse.urlsplit(handler.path).query)
+                try: limit = int(params.get('limit', ['50'])[0])
+                except ValueError: limit = 50
+                return handler.reply(200, agent_chat.messages(parts[0], limit=limit))
+        except ValueError:
+            return handler.reply(404, {'error': '未知的助手'})
+        except RuntimeError as exc:
+            return handler.reply(503, {'error': str(exc)})
+        return handler.reply(404, {'error': '接口不存在'})
+    if path.startswith('/api/history/'):
+        parts = path[len('/api/history/'):].split('/')
+        if len(parts) not in (2,3) or parts[0] not in ('codex','claude') or parts[1] != 'sessions':
+            return handler.reply(404, {'error':'聊天记录接口不存在'})
+        params = urllib.parse.parse_qs(urllib.parse.urlsplit(handler.path).query)
+        def value(name, default):
+            return params.get(name, [default])[0]
+        service = handler.server.application.history
+        if len(parts) == 3:
+            result = service.detail(parts[0], parts[2], limit=int(value('limit','80')), offset=int(value('offset','0')))
+            return handler.reply(200 if result else 404, result or {'error':'会话不存在'})
+        return handler.reply(200, service.sessions(parts[0], query=value('q',''),
+            environment=value('environment','all'), actor=value('actor','all'), project_filter=value('project','all'),
+            limit=int(value('limit','50')), offset=int(value('offset','0')), refresh=value('refresh','0') == '1'))
     if path == '/api/runtime/backends':
         return handler.reply(200, {'backends': handler.server.application.backends.describe()})
     if path == '/api/messages':
@@ -56,6 +96,9 @@ def get(handler, path):
         row = handler.server.executions.detail(key) if len(parts) == 1 else None
         return handler.reply(200 if row else 404, row or {'error': '执行记录不存在'})
     if path == "/api/state":
+        params = urllib.parse.parse_qs(urllib.parse.urlsplit(handler.path).query)
+        if 'view' in params:
+            return handler.reply(200, page_state(handler.server, params['view'][0]))
         store = handler.server.store
         return handler.reply(200, {
             "settings": store.settings(), "summary": store.summary(),
@@ -77,6 +120,8 @@ def get(handler, path):
             "task_view": task_views(store),
             "model_policy": ModelFallback(store).snapshot(store.settings()),
         })
+    if path.startswith('/api/auto/'):
+        return handler.reply(200, handler.server.auto.detail(urllib.parse.unquote(path.rsplit('/', 1)[-1])))
     if path.startswith('/api/executions/'):
         row = execution_view(handler.server.store, urllib.parse.unquote(path.rsplit('/',1)[-1]))
         return handler.reply(200 if row else 404, row or {'error':'执行记录不存在'})
@@ -93,10 +138,14 @@ def get(handler, path):
         return handler.reply(200 if row else 404, row or {"error": "运行记录不存在"})
     files = {"/": ("index.html", "text/html; charset=utf-8"),
              "/app.js": ("app.js", "application/javascript; charset=utf-8"),
+             "/navigation.js": ("navigation.js", "application/javascript; charset=utf-8"),
+             "/workspace.css": ("workspace.css", "text/css; charset=utf-8"),
              "/execution.js": ("execution.js", "application/javascript; charset=utf-8"),
              "/execution.css": ("execution.css", "text/css; charset=utf-8"),
              "/timeline.js": ("timeline.js", "application/javascript; charset=utf-8"),
              "/timeline.css": ("timeline.css", "text/css; charset=utf-8"),
+             "/chat-history.js": ("chat-history.js", "application/javascript; charset=utf-8"),
+             "/chat-history.css": ("chat-history.css", "text/css; charset=utf-8"),
              "/time-view.js": ("time-view.js", "application/javascript; charset=utf-8"),
              "/style.css": ("style.css", "text/css; charset=utf-8"),
              "/theme.css": ("theme.css", "text/css; charset=utf-8"),
@@ -107,17 +156,27 @@ def get(handler, path):
              "/fish-markdown.js": ("fish-markdown.js", "application/javascript; charset=utf-8"),
              "/fish.js": ("fish.js", "application/javascript; charset=utf-8"),
              "/fish.css": ("fish.css", "text/css; charset=utf-8"),
-             "/fish-entry.js": ("fish-entry.js", "application/javascript; charset=utf-8")}
+             "/fish-entry.js": ("fish-entry.js", "application/javascript; charset=utf-8"),
+             "/agent-chat.js": ("agent-chat.js", "application/javascript; charset=utf-8"),
+             "/agent-chat.css": ("agent-chat.css", "text/css; charset=utf-8")}
     if path not in files:
         return handler.reply(404, {"error": "页面不存在"})
     name, content_type = files[path]
-    body = (BASE / "static" / name).read_bytes() if content_type == "image/png" else (BASE / "static" / name).read_text(encoding="utf-8")
     if name in ("index.html","fish.html"):
+        body = (BASE / 'static' / name).read_text(encoding='utf-8')
+        body = version_links(body, BASE / 'static')
         body = body.replace("{{TOKEN}}", handler.server.token).replace("{{HEADER}}", "X-Reminder-Token")
-    return handler.reply(200, body if isinstance(body, bytes) else body.encode(), content_type)
+        return handler.reply(200, body.encode(), content_type)
+    return serve_asset(handler, BASE / 'static' / name, content_type)
 
 
 def post(handler, path, body):
+    if path == '/api/auto/answer':
+        if set(body) != {'task_id', 'question_id', 'text', 'request_key'} or any(not isinstance(body[k], str) or not body[k] for k in body):
+            raise ValueError('请提供任务、问题、回答和请求标识')
+        if len(body['request_key']) > 160:
+            raise ValueError('请求标识过长')
+        return handler.reply(200, handler.server.application.answer_judge(body['task_id'], body['question_id'], body['text'], 'web:' + body['request_key'], source='web'))
     if path == '/api/activity/verify':
         if set(body) != {'id','accepted','evidence'} or not isinstance(body['id'], str):
             raise ValueError('请提供执行编号、验收结果和依据')
@@ -134,6 +193,19 @@ def post(handler, path, body):
                 raise ValueError('请先配置访问口令，再开启公网访问')
             return handler.reply(202, {'tunnel': handler.server.tunnel.start()})
         return handler.reply(200, {'tunnel': handler.server.tunnel.stop()})
+    if path.startswith('/api/agents/') and path.endswith('/send'):
+        # POSTs have already passed session, origin and CSRF-token checks.
+        agent_id = path[len('/api/agents/'):-len('/send')]
+        try:
+            agent_chat.agent(agent_id)
+        except ValueError:
+            return handler.reply(404, {'error': '未知的助手'})
+        if set(body) != {'text'} or not isinstance(body.get('text'), str) or not body['text'].strip():
+            raise ValueError('请提供消息内容 text')
+        try:
+            return handler.reply(200, agent_chat.send(agent_id, body['text']))
+        except RuntimeError as exc:
+            return handler.reply(503, {'error': str(exc)})
     if path.startswith('/api/fish/'):
         action=path.rsplit('/',1)[-1]
         if action not in ('chat','memory','quiet','hide','show','exit'):raise ValueError('不支持的小鱼操作')

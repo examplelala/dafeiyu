@@ -95,16 +95,117 @@ class SpeechTests(unittest.TestCase):
                 self.speaker.poll(self.records)
                 self.assertEqual(self.feed.rows(), [])
 
-    def test_daily_cap_busy_tasks_and_night_do_not_generate(self):
+    def prepare_response(self):
+        self.due()
+        self.speaker.poll(self.records)
+        self.finish()
+
+    def test_disabling_proactive_chat_discards_already_generated_response(self):
+        self.prepare_response()
+        (self.root / 'speech-policy.json').write_text(json.dumps({'enabled': False}))
+        self.speaker.poll(self.records)
+        self.assertEqual(self.feed.rows(), [])
+        self.assertEqual(self.speaker.state.get('count', 0), 0)
+
+    def test_lowering_daily_limit_discards_already_generated_response(self):
+        self.prepare_response()
+        (self.root / 'speech-policy.json').write_text(json.dumps({'daily_limit': 0}))
+        self.speaker.poll(self.records)
+        self.assertEqual(self.feed.rows(), [])
+
+    def test_response_generated_before_night_is_not_published_after_cutoff(self):
+        self.now = dt.datetime(2026, 10, 30, 22, 59, 50, tzinfo=speech.TZ).timestamp()
+        self.speaker.last_tick = self.now
+        self.prepare_response()
+        self.now += 20
+        self.speaker.poll(self.records)
+        self.assertEqual(self.feed.rows(), [])
+
+    def test_task_started_during_generation_prevents_random_interruption(self):
+        (self.root / 'speech-policy.json').write_text(json.dumps({'pause_during_tasks': True}))
+        self.prepare_response()
+        self.speaker.poll({'tasks': [], 'auto': [{'status': 'running'}]})
+        self.assertEqual(self.feed.rows(), [])
+
+    def test_resume_discards_response_prepared_before_sleep(self):
+        self.prepare_response()
+        self.now += 7200
+        self.speaker.poll(self.records)
+        self.assertEqual(self.feed.rows(), [])
+
+    def test_discarded_topic_can_be_selected_again_and_published_topic_is_remembered(self):
+        (self.root / 'speech-policy.json').write_text(json.dumps({'task_topics_enabled': True}))
+        due = dt.datetime.fromtimestamp(self.now, speech.TZ) + dt.timedelta(hours=1)
+        facts = {'items': [{'item_id': 'topic', 'title': '交表', 'status': 'open',
+                            'deadline': due.isoformat()}]}
+        with patch.object(speech, 'read_snapshot', return_value=facts):
+            self.prepare_response()
+            self.assertNotIn('item:topic', self.speaker.state.get('topics', {}))
+            self.last_user = self.now
+            self.speaker.poll(self.records)
+            self.assertEqual(self.feed.rows(), [])
+            self.assertNotIn('item:topic', self.speaker.state.get('topics', {}))
+            self.last_user = 0
+            self.prepare_response()
+            self.speaker.poll(self.records)
+        self.assertEqual(len(self.feed.rows()), 1)
+        today = dt.datetime.fromtimestamp(self.now, speech.TZ).date().isoformat()
+        self.assertEqual(self.speaker.state['topics']['item:topic'], today)
+
+    def test_daily_cap_and_night_do_not_generate(self):
         day = dt.datetime.fromtimestamp(self.now, speech.TZ).date().isoformat()
         self.speaker.state.update(day=day, count=6)
         self.due(); self.speaker.poll(self.records)
         self.speaker.state['count'] = 0
-        self.due(); self.speaker.poll({'tasks': [{'status': 'running'}], 'auto': []})
         self.now = dt.datetime(2026, 10, 30, 23, tzinfo=speech.TZ).timestamp()
         self.speaker.last_tick = self.now
         self.due(); self.speaker.poll(self.records)
         self.generator.assert_not_called()
+
+    def test_daytime_chat_can_use_a_short_pause_while_background_tasks_run(self):
+        self.idle = 12
+        self.records = {'tasks': [], 'auto': [{'status': 'running'}]}
+        self.prepare_response()
+        self.speaker.poll(self.records)
+        self.assertEqual(len(self.feed.rows()), 1)
+
+    def test_idle_threshold_is_configurable(self):
+        (self.root / 'speech-policy.json').write_text(json.dumps({'min_idle_seconds': 30}))
+        self.idle = 12
+        self.due()
+        self.speaker.poll(self.records)
+        self.generator.assert_not_called()
+
+    def test_random_chat_does_not_automatically_repeat_workbench_topics(self):
+        with patch.object(speech, 'read_snapshot') as read:
+            self.prepare_response()
+        read.assert_not_called()
+        prompt = self.generator.call_args.args[0]['messages'][-1]['content']
+        self.assertIn('这次只闲聊', prompt)
+        self.assertIn('不要根据旧记录认定用户还没做完某事', prompt)
+
+    def test_topic_completed_during_generation_is_discarded_before_publication(self):
+        (self.root / 'speech-policy.json').write_text(json.dumps({'task_topics_enabled': True}))
+        due = dt.datetime.fromtimestamp(self.now, speech.TZ) + dt.timedelta(hours=1)
+        facts = {'items': [{'item_id': 'topic', 'title': '交表', 'status': 'open',
+                            'deadline': due.isoformat()}]}
+        with patch.object(speech, 'read_snapshot', return_value=facts):
+            self.prepare_response()
+            facts['items'][0]['status'] = 'completed'
+            self.speaker.poll(self.records)
+        self.assertEqual(self.feed.rows(), [])
+        self.assertNotIn('item:topic', self.speaker.state.get('topics', {}))
+
+    def test_disabling_task_topics_discards_prepared_task_message(self):
+        (self.root / 'speech-policy.json').write_text(json.dumps({'task_topics_enabled': True}))
+        due = dt.datetime.fromtimestamp(self.now, speech.TZ) + dt.timedelta(hours=1)
+        facts = {'items': [{'item_id': 'topic', 'title': '交表', 'status': 'open',
+                            'deadline': due.isoformat()}]}
+        with patch.object(speech, 'read_snapshot', return_value=facts):
+            self.prepare_response()
+        (self.root / 'speech-policy.json').write_text(json.dumps({'task_topics_enabled': False}))
+        self.speaker.poll(self.records)
+        self.assertEqual(self.feed.rows(), [])
 
     def test_resume_reschedules_without_catchup_and_failure_does_not_bubble(self):
         self.now += 7200
@@ -159,6 +260,13 @@ class RankTopicsTests(unittest.TestCase):
         facts = {'items': [{'item_id': 'a', 'title': '交表', 'status': 'open',
                             'deadline': '2026-10-31T10:00:00+08:00'}]}
         self.assertEqual(speech.rank_topics(facts, self.now, {'item:a': '2026-10-30'}), [])
+
+    def test_completed_cancelled_and_deferred_items_are_not_random_topics(self):
+        for status in ('completed', 'cancelled', 'deferred'):
+            with self.subTest(status=status):
+                facts = {'items': [{'item_id': 'a', 'title': '交表', 'status': status,
+                                    'deadline': '2026-10-31T10:00:00+08:00'}]}
+                self.assertEqual(speech.rank_topics(facts, self.now), [])
 
     def test_far_deadline_and_old_result_are_ignored(self):
         facts = {'items': [{'item_id': 'b', 'title': '以后', 'status': 'open',

@@ -37,8 +37,9 @@ def fish_request(action,body=None,*,service):
  except (ValueError,RuntimeError):raise
  except Exception as exc:raise RuntimeError('小鱼暂时没能完成这一步：'+str(exc)[:300]) from None
 
-def fish_notification(text):
+def fish_notification(text, reminder=True):
  if not text:return text
+ if not reminder:return text
  try:name=json.loads((COMPANION/'data/memory.json').read_text(encoding='utf-8')).get('name','小鱼')
  except (OSError,ValueError):name='小鱼'
  if not isinstance(name,str) or not 1<=len(name)<=30:name='小鱼'

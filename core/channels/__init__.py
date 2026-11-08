@@ -8,5 +8,5 @@ def send(channel, text, key="", **kwargs):
     """Deliver one message. Returns core.contracts.Receipt."""
     if channel == "feishu":
         from . import feishu
-        return feishu.send_text(text, key, **kwargs)
+        return feishu.send_card(text, key, **kwargs)
     raise SendError("未知的通知通道：" + str(channel))

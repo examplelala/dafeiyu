@@ -250,6 +250,22 @@ class TestHTTP(unittest.TestCase):
         self.assertEqual(self.request('GET', '/api/state', headers=auth)[0], 403)
         self.assertEqual(self.request('GET', '/api/state')[0], 200)
 
+    def test_named_domain_requires_login_even_with_forwarded_loopback_host(self):
+        self.server.public_hosts = {'work.example.com'}
+        self.server.allow_local = True
+        remote = {'Host': 'work.example.com', 'CF-Connecting-IP': '203.0.113.10'}
+        self.assertEqual(self.request('GET', '/api/state', headers=remote)[0], 401)
+        code, headers, _ = self.request('POST', '/login', 'password=test-password-123456',
+                                      remote | {'Origin': 'https://work.example.com'})
+        self.assertEqual(code, 303)
+        self.assertIn('Secure', headers['Set-Cookie'])
+        auth = remote | {'Cookie': headers['Set-Cookie'].split(';', 1)[0]}
+        self.assertEqual(self.request('GET', '/api/state', headers=auth)[0], 200)
+        self.assertEqual(self.request('GET', '/api/fish/health', headers=auth)[0], 403)
+        self.assertEqual(self.request('GET', '/api/state', headers={
+            'Host': f'127.0.0.1:{self.server.server_port}', 'CF-Connecting-IP': '203.0.113.10',
+            'Cookie': auth['Cookie']})[0], 403)
+
     def test_tunnel_controls_require_valid_auth_origin_and_token(self):
         with patch.object(self.server.tunnel, 'start', return_value={'status': 'starting', 'url': None}) as start:
             self.assertEqual(self.request('POST', '/api/tunnel/start', '{}')[0], 401)

@@ -30,6 +30,7 @@ class Notification:
     text: str
     idempotency_key: str
     recipient: str | None = None
+    metadata: dict = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

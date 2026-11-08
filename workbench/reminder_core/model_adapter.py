@@ -92,7 +92,7 @@ def invoke_model_once(prompt, schema, config, use_default=False):
             "--tools", "", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
             "--disable-slash-commands", "--max-budget-usd", str(config["budget_usd"]),
             "--model", config["model"], "--json-schema", json.dumps(schema, ensure_ascii=False)]
-    raw = command(argv, timeout=1200, env=env, input_text=prompt)
+    raw = command(argv, timeout=config.get('timeout_seconds', 1200), env=env, input_text=prompt)
     return raw
 
 

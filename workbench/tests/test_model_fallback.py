@@ -20,7 +20,7 @@ class TestModelFallback(unittest.TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup)
         self.base=Path(self.temp.name);self.store=Store(self.base/'data.sqlite3');self.manager=AutoContinue(self.store)
-        self.task=self.manager.create({'title':'研究','prompt':'研究任务','cwd':str(self.base),'max_rounds':3})
+        self.task=self.manager.create({'title':'研究','prompt':'研究任务','cwd':str(self.base),'max_rounds':3,'judge_enabled':False})
         self.manager.start(self.task['id'])
         self.policy=ModelFallback(self.store)
 

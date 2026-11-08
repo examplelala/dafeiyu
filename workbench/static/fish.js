@@ -127,7 +127,7 @@ $('#fish-quiet').addEventListener('click',async()=>{const button=$('#fish-quiet'
 for(const action of ['hide','show'])$('#fish-'+action).addEventListener('click',async()=>{try{await api(action,{});await refresh();}catch(e){error(e.message);}});
 $('#fish-exit-open').addEventListener('click',()=>$('#fish-exit-dialog').showModal());$('#fish-exit-cancel').addEventListener('click',()=>$('#fish-exit-dialog').close());
 $('#fish-exit-confirm').addEventListener('click',async()=>{try{await api('exit',{});$('#fish-exit-dialog').close();$('#fish-connection').textContent='小鱼先休息啦，工作台和定时任务继续运行。';}catch(e){error(e.message);}});
-function visibleRefresh(){if(root.hidden||document.hidden||busy||polling)return;updateComposer();polling=refresh().then(history).finally(()=>{polling=null;});}
+function visibleRefresh(){if(root.hidden||document.hidden||busy||polling)return;updateComposer();polling=Promise.all([refresh(),history()]).then(()=>renderHistory()).finally(()=>{polling=null;});}
 document.addEventListener('workbench:view',visibleRefresh);
 root.addEventListener('click',event=>{const link=event.target.closest('a.event[href]');if(link&&window.Workbench&&!event.metaKey&&!event.ctrlKey&&!event.shiftKey&&!event.altKey&&event.button===0){event.preventDefault();window.Workbench.openLink(new URL(link.href));}});
 visibleRefresh();setInterval(visibleRefresh,6000);

@@ -41,3 +41,9 @@ class ConversationRepository:
     def actions(self, conversation_id, limit=20):
         with self.store.connect() as db:
             return [dict(row) for row in db.execute('SELECT * FROM action_requests WHERE conversation_id=? ORDER BY rowid DESC LIMIT ?', (conversation_id, limit))]
+
+    def messages(self, conversation_id, limit=12):
+        with self.store.connect() as db:
+            rows = db.execute('SELECT role,text FROM conversation_messages WHERE conversation_id=? ORDER BY rowid DESC LIMIT ?',
+                              (conversation_id, limit)).fetchall()
+        return [{'role': row['role'], 'content': row['text']} for row in reversed(rows)]

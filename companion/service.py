@@ -20,6 +20,7 @@ class FishService:
         self.model_lock = threading.Lock()
         self.lifecycle_lock = threading.RLock()
         self.stop = threading.Event()
+        self.feishu_stop = threading.Event()
         self.observer = None
         self.closed = False
         self.last_user_at = 0
@@ -28,7 +29,7 @@ class FishService:
 
     def bind_application(self, application):
         self.application = application
-        self.reasoner = ContextReasoner(lambda:system_context(application.store.path),
+        self.reasoner = ContextReasoner(lambda:system_context(application.store.path, include_workbench=False),
             lambda request, tools: generate(request, tools=tools, context='', config=application.store.settings(),
                 deadline_seconds=request.get('_remaining_seconds',50)))
         self.feed = EventFeed(communications=application.communication,
@@ -49,6 +50,9 @@ class FishService:
     def note_user(self):
         self.last_user_at = time.time()
 
+    def recent_actions(self, since):
+        return self.application.recent_actions(since) if self.application is not None else []
+
     def activate(self):
         with self.lifecycle_lock:
             if self.closed:
@@ -61,21 +65,31 @@ class FishService:
             self.stop = threading.Event()
             self.observer = Observer(self.feed, self.stop, lambda: (self.model_lock.locked(), self.last_user_at))
             self.observer.start()
-            self.feishu = FeishuChatBridge(self.pet,self.stop,self.note_user)
-            if self.feishu.enabled:
-                self.feishu.start()
+            self.start_feishu()
             self.feed.notify = self.feishu.notify if self.feishu.enabled and self.application is None else None
 
     def resume_if_running(self):
+        self.start_feishu()
         try:
             self.activate()
         except Exception:
             pass  # A workbench restart must never require a running desktop pet.
 
+    def start_feishu(self):
+        if self.closed or self.feishu_stop.is_set():
+            return
+        if self.feishu is None:
+            self.feishu = FeishuChatBridge(self.pet, self.feishu_stop, self.note_user,
+                                           isolated_chat=self.card_reply,
+                                           recent_actions=self.recent_actions)
+            if self.feishu.enabled:
+                self.feishu.start()
+
     def close(self):
         with self.lifecycle_lock:
             self.closed = True
             self.stop.set()
+            self.feishu_stop.set()
             self.feed.notify = None
             if self.feishu:
                 self.feishu.close()
@@ -116,8 +130,6 @@ class FishService:
                 if action == 'exit':
                     self.pet.call('/shutdown', {})
                     self.stop.set()
-                    if self.feishu:
-                        self.feishu.close()
                     # Only the companion stops. The workbench HTTP server remains alive.
                     return {'ok': True, 'message': '小鱼已退出，工作台和定时任务继续运行'}
                 return self.pet.call('/dsh-pet-7340/pet-display', {
@@ -131,7 +143,7 @@ class FishService:
             return 429, {'type': 'error', 'error': {'type': 'rate_limit_error',
                         'message': '小鱼正在回复上一句话，请稍等'}}, kind
         try:
-            result = (self.application.chat(body, self.reasoner.generate)
+            result = (self.application.chat(body, self.reasoner.generate, progress_factory=self.chat_progress)
                       if self.application is not None else generate(body))
             if body.get('stream'):
                 return 200, anthropic_stream(result), 'text/event-stream; charset=utf-8'
@@ -142,3 +154,16 @@ class FishService:
             return 503, {'type': 'error', 'error': {'type': 'api_error', 'message': str(exc)}}, kind
         finally:
             self.model_lock.release()
+
+    def card_reply(self, route, text, message_id):
+        if self.application is None:
+            raise RuntimeError('工作台尚未连接')
+        result = self.application.card_chat(route, text, message_id,
+            lambda body, tools: generate(body, tools=tools, context='',
+                config=self.application.store.settings(), deadline_seconds=body.get('_remaining_seconds', 50)),
+            progress_factory=self.chat_progress)
+        return {'text': '\n'.join(block.get('text', '') for block in result.get('content', []) if block.get('type') == 'text')}
+
+    def chat_progress(self, context, text):
+        from workbench.reminder_core.execution.progress import ProgressMirror
+        return ProgressMirror.start_chat(context, text)

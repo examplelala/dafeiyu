@@ -8,9 +8,10 @@ from .execution.backends import registry, RuntimeDispatcher
 
 
 class Worker:
-    def __init__(self, repository, service, executors=None, clock=None):
+    def __init__(self, repository, service, executors=None, clock=None, progress=None):
         self.repository = repository
         self.service = service
+        self.progress = progress
         self.executors = executors or ExecutorRegistry(store=repository.store)
         self.backends = registry(self.executors)
         self.runtime = runtime(repository.store, lambda: self.clock().isoformat(timespec='seconds'))
@@ -24,8 +25,16 @@ class Worker:
             if task is None:
                 break
             params = dict(task["params"])
-            trace = Recorder(self.repository.store, 'work:' + task['run_id'],
-                             clock=lambda: self.clock().isoformat(timespec='seconds'))
+            run_key = 'work:' + task['run_id']
+            mirror = None
+            if self.progress is not None:
+                try:
+                    mirror = self.progress(run_key, task)
+                except Exception:
+                    mirror = None
+            trace = Recorder(self.repository.store, run_key,
+                             clock=lambda: self.clock().isoformat(timespec='seconds'),
+                             on_event=mirror.record if mirror else None)
             trace.emit('准备执行上下文', 'running', step_id='prepare')
             phase = 'prepare'
             try:
@@ -46,5 +55,10 @@ class Worker:
                 trace.emit('保存结果', 'failed', {'error': str(exc)}, step_id='commit-error')
                 outcome = self.repository.finish(task, ExecutionResult(False, error=str(exc)), "failed", stamp=self.clock())
             trace.emit('保存结果', outcome['status'], {'error': result.error}, step_id='commit')
+            if mirror is not None:
+                try:
+                    mirror.finish(outcome['status'])
+                except Exception:
+                    pass
             outcomes.append({"task_id": task["id"], **outcome})
         return outcomes

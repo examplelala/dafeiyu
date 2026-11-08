@@ -6,6 +6,7 @@ if __package__:
 else:
  from common import WORKBENCH,request
  from context import settings,system_context
+from core.reasoning import compose_system
 
 class GatewayError(RuntimeError):pass
 
@@ -37,7 +38,7 @@ def generate(body, tools=None, context=None, deadline_seconds=50, config=None):
  selected={k:v for k,v in body.items() if k in ('messages','temperature','stop_sequences')}
  selected['messages']=[{**m,'content':rewrite_meme_instruction(m.get('content'))}
                        for m in selected['messages'] if isinstance(m,dict)]
- selected.update(system=(str(incoming)+'\n\n'+(system_context() if context is None else context))[-35000:],max_tokens=min(2048,max(128,int(body.get('max_tokens',1024)))),stream=False)
+ selected.update(system=compose_system(incoming,system_context(include_workbench=False) if context is None else context),max_tokens=min(2048,max(128,int(body.get('max_tokens',1024)))),stream=False)
  if tools:selected['tools']=tools
  key=(WORKBENCH/'manager.key').read_text(encoding='utf-8-sig').strip()
  last='';deadline=time.monotonic()+min(50,max(1,deadline_seconds))

@@ -32,5 +32,6 @@ class FishLinkHTTPTests(unittest.TestCase):
   original='预约截止：2026-10-30 12:00\n来源：https://example.com/notice'
   wrapped=fish_notification(original);self.assertTrue(wrapped.endswith(original));self.assertIn('小鱼',wrapped)
   self.assertIsNone(fish_notification(None))
+  self.assertEqual(fish_notification(original,reminder=False),original)
 
 if __name__=='__main__':unittest.main()

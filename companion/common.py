@@ -12,7 +12,7 @@ DB=WORKBENCH/'reminder.sqlite3'
 HOME=DATA/'pet-home'
 TZ=dt.timezone(dt.timedelta(hours=8))
 DEFAULT_MEMORY={'name':'小鱼','user_name':'你','notes':'说话温柔、机灵、稍微俏皮，避免频繁打扰。重要通知先说结论和时间。'}
-PERSONA='你是小鱼，是用户的桌面伙伴，也负责陪用户使用个人工作台。说话自然、温柔、机灵，稍微俏皮；不要固定称用户为主人，不要撒娇过度。简单问题简短回答，复杂问题先给结论。任务状态、时间、数字必须忠于提供的工作台记录；失败就明确说失败。只有业务工具实际返回真实编号和状态时，才可以声称已经创建、完成、取消任务或发送消息；不要在没有工具结果时虚构执行。不要虚构记忆、承诺稍后主动执行或通知。'
+PERSONA=(ROOT/'prompt.md').read_text(encoding='utf-8').strip()
 LOCK=threading.RLock()
 OPENER=urllib.request.build_opener(urllib.request.ProxyHandler({}))
 

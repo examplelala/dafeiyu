@@ -31,7 +31,7 @@ def rank_topics(facts, now, spoken=None):
     today = now.date().isoformat()
     topics = []
     for item in facts.get('items') or []:
-        if item.get('status') not in ('open', 'deferred') or not item.get('deadline'):
+        if item.get('status') != 'open' or not item.get('deadline'):
             continue
         try:
             due = dt.datetime.fromisoformat(item['deadline'])
@@ -93,7 +93,7 @@ class Speaker:
         self.pet, self.feed, self.stop, self.activity = pet, feed, stop, activity
         self.clock, self.rng, self.idle = clock, rng or random.SystemRandom(), idle
         hosted_db = feed.communications.store.path if getattr(feed,'runtime_bound',False) else None
-        self.generator = generator or ContextReasoner(lambda:system_context(hosted_db),
+        self.generator = generator or ContextReasoner(lambda:system_context(hosted_db, include_workbench=False),
             lambda request, tools: generate(request, context='',config=read_settings(hosted_db) if hosted_db else None)).generate
         self.path = DATA / 'speech-state.json'
         self.state = read_json(self.path, {})
@@ -110,7 +110,21 @@ class Speaker:
         return {'enabled': raw.get('enabled', True) is True,
                 'min_minutes': max(10, min(180, int(raw.get('min_minutes', 20)))),
                 'max_minutes': max(20, min(240, int(raw.get('max_minutes', 60)))),
-                'daily_limit': max(0, min(12, int(raw.get('daily_limit', 6))))}
+                'daily_limit': max(0, min(12, int(raw.get('daily_limit', 6)))),
+                'min_idle_seconds': max(5, min(300, int(raw.get('min_idle_seconds', 10)))),
+                'pause_during_tasks': raw.get('pause_during_tasks', False) is True,
+                'task_topics_enabled': raw.get('task_topics_enabled', False) is True}
+
+    def topics(self, now):
+        database = self.feed.communications.store.path if getattr(self.feed, 'runtime_bound', False) else DB
+        return rank_topics(read_snapshot(database), dt.datetime.fromtimestamp(now, TZ), self.state.get('topics'))
+
+    def topic_current(self, topic, now):
+        try:
+            return any(candidate['key'] == topic['key'] and candidate['text'] == topic['text']
+                       for candidate in self.topics(now))
+        except Exception:
+            return False
 
     def defer(self, short=False):
         policy = self.policy()
@@ -134,42 +148,56 @@ class Speaker:
         if busy or now - last_user < 180:
             return False
         idle = self.idle()
-        if idle is None or not 30 <= idle <= 15 * 60:
+        if idle is None or not self.policy()['min_idle_seconds'] <= idle <= 15 * 60:
             return False
         return True
 
     def poll(self, records):
         now = self.clock()
         # Resume/restart never catches up with overdue random speech.
-        if now - self.last_tick > 180:
+        resumed = now - self.last_tick > 180
+        if resumed:
             self.defer()
         self.last_tick = now
         day = dt.datetime.fromtimestamp(now, TZ).date().isoformat()
         if self.state.get('day') != day:
             self.state.update(day=day, count=0)
+        policy = self.policy()
+        hour = dt.datetime.fromtimestamp(now, TZ).hour
+        within_hours = 8 <= hour < 23
+        tasks_running = policy['pause_during_tasks'] and any(t.get('status') == 'running'
+                            for t in records.get('tasks', []) + records.get('auto', []))
+        enabled = policy['enabled'] and self.state.get('count', 0) < policy['daily_limit']
         with self.lock:
             pending, self.pending = self.pending, None
         if pending:
-            text, last_user, last_spoke = pending
-            if (self.ready() and self.activity()[1] == last_user and
-                    self.state.get('last_spoke_at', 0) == last_spoke):
+            text, last_user, last_spoke, prepared_at, topic = pending
+            if (not resumed and 0 <= now - prepared_at <= 180 and enabled and
+                    within_hours and not tasks_running and self.ready() and
+                    self.activity()[1] == last_user and
+                    self.state.get('last_spoke_at', 0) == last_spoke and
+                    (not topic or policy['task_topics_enabled'] and self.topic_current(topic, now))):
                 key = 'proactive:' + uuid.uuid4().hex
                 self.feed.add(key, '小鱼来找你聊聊', text, kind='proactive')
                 # The event feed owns deduplication, quiet checks and actual desktop delivery.
                 self.state['count'] = self.state.get('count', 0) + 1
                 self.state['recent'] = (self.state.get('recent', []) + [text])[-4:]
+                if topic:
+                    topics = self.state.setdefault('topics', {})
+                    topics[topic['key']] = day
+                    if len(topics) > 60:
+                        self.state['topics'] = dict(list(topics.items())[-60:])
                 self.note()
         if self.worker and self.worker.is_alive():
             return
-        policy = self.policy()
         if not policy['enabled'] or self.state.get('count', 0) >= policy['daily_limit']:
             return
         if now < self.state.get('next_at', 0):
             return
-        if dt.datetime.fromtimestamp(now, TZ).hour < 8 or dt.datetime.fromtimestamp(now, TZ).hour >= 23:
+        if not within_hours:
             self.defer()
             return
-        if not self.ready() or any(t.get('status') == 'running' for t in records.get('tasks', []) + records.get('auto', [])):
+        if not self.ready() or tasks_running:
             self.defer(short=True)
             return
         last_user, last_spoke = self.activity()[1], self.state.get('last_spoke_at', 0)
@@ -178,6 +206,7 @@ class Speaker:
         self.worker.start()
 
     def _generate(self, last_user, last_spoke):
+        prepared_at = self.clock()
         try:
             history = read_json(HOME / 'dsh-pet/memory.json', {}).get('main', {}).get('main', {}).get('messages', [])
             messages = [{'role': m['role'], 'content': m['content'][-800:]} for m in history[-6:]
@@ -186,9 +215,9 @@ class Speaker:
                 messages.pop(0)
             topic = None
             try:
-                database=self.feed.communications.store.path if getattr(self.feed,'runtime_bound',False) else DB
-                found = rank_topics(read_snapshot(database), dt.datetime.now(TZ), self.state.get('topics'))
-                topic = found[0] if found else None
+                if self.policy()['task_topics_enabled']:
+                    found = self.topics(prepared_at)
+                    topic = found[0] if found else None
             except Exception:
                 topic = None
             if topic:
@@ -198,7 +227,8 @@ class Speaker:
             else:
                 prompt = ('这是桌宠自己的随机开口机会，不是用户发来的问题。像一个有自己小心思的鱼伙伴，'
                           '自然地说一两句，最多50字。可以轻轻接续之前聊过的话题，也可以说一点日常小念头。'
-                          '不催工作，不汇报整份任务，不连续追问，不需要用户回复。不要声称观察到屏幕、'
+                          '这次只闲聊，不主动复述工作台里的事项、截止时间或查询结果，这些由专门的提醒和结果通知负责。'
+                          '不要根据旧记录认定用户还没做完某事，不催工作，不连续追问，不需要用户回复。不要声称观察到屏幕、'
                           '执行了操作或记得未提供的事实。避免空泛的反复问候。最近说过的话仅作去重参考：' +
                           json.dumps(self.state.get('recent', []), ensure_ascii=False))
             result = self.generator({'messages': messages + [{'role': 'user', 'content': prompt}],
@@ -208,13 +238,7 @@ class Speaker:
             if not text or len(text) > 180 or text in self.state.get('recent', []):
                 return
             with self.lock:
-                self.pending = text, last_user, last_spoke
-                if topic:
-                    topics = self.state.setdefault('topics', {})
-                    topics[topic['key']] = dt.datetime.now(TZ).date().isoformat()
-                    if len(topics) > 60:
-                        self.state['topics'] = dict(list(topics.items())[-60:])
-                    write_json(self.path, self.state)
+                self.pending = text, last_user, last_spoke, prepared_at, topic
             self.last_error = ''
         except Exception as exc:
             self.last_error = str(exc)[:200]

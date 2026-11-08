@@ -62,7 +62,8 @@ def work(db=None):
     lock_dir = store.path.parent / "worker-state"
     lock_dir.mkdir(exist_ok=True)
     with execution_lock(lock_dir):
-        results = Worker(repository, service).run_ready(limit=1)
+        from reminder_core.execution.progress import ProgressMirror
+        results = Worker(repository, service, progress=ProgressMirror.start).run_ready(limit=1)
         notifications = NotificationDispatcher(repository).flush(limit=5)
     return {"executions": results, "notifications": notifications}
 

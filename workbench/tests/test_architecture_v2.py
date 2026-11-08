@@ -200,8 +200,9 @@ class ArchitectureTests(unittest.TestCase):
         tasks=self.repo.rows('work_tasks')
         self.assertEqual(len(tasks),1)
         self.assertEqual(tasks[0]['conversation_id'],'fish:owner')
-        self.assertIn(tasks[0]['id'],first['content'][0]['text'])
-        self.assertIn(tasks[0]['id'],second['content'][0]['text'])
+        self.assertEqual(first['created'][0]['id'],tasks[0]['id'])
+        self.assertEqual(second['created'][0]['id'],tasks[0]['id'])
+        self.assertNotIn('操作记录',first['content'][0]['text'])
         args['text']='模型重试时改写了提醒文案'
         third=self.app.chat(body,model)
         self.assertEqual(len(self.repo.rows('work_tasks')),1)

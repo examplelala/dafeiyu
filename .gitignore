@@ -15,6 +15,8 @@ workbench/_tasks.json
 workbench/last-output.json
 workbench/console-runtime.json
 workbench/notify-channel.json
+workbench/chat-history-sources.json
+workbench/public-access/
 workbench/*.key
 workbench/assets/*.lnk
 

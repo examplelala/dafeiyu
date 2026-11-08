@@ -31,6 +31,9 @@ class UnifiedFishTests(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
         self.fish = service.FishService()
+        progress = patch.object(self.fish, 'chat_progress', return_value=MagicMock())
+        self.progress = progress.start()
+        self.addCleanup(progress.stop)
         self.fish.pet = MagicMock()
         self.fish.pet.health.return_value = {'ready': True}
         self.server = Console(('127.0.0.1', 0), self.root/'work.sqlite3', 'remote-password', allow_local=True)
@@ -86,7 +89,7 @@ class UnifiedFishTests(unittest.TestCase):
             self.assertEqual(status, 200)
             self.assertIn('同一个入口', json.loads(raw)['text'])
 
-    def test_hosted_chat_tools_create_once_and_return_real_receipt(self):
+    def test_hosted_chat_tools_create_once_and_keep_receipts_out_of_the_reply(self):
         self.fish.bind_application(self.server.application)
         def generate(body, **kwargs):
             self.assertTrue(kwargs['tools'])
@@ -100,9 +103,11 @@ class UnifiedFishTests(unittest.TestCase):
                 code,raw,kind=self.request('/fish-model/v1/messages',body,{'x-api-key':self.fish.token})
                 self.assertEqual(code,200);self.assertIn('text/event-stream',kind)
                 task=self.server.repository.rows('work_tasks')[0]
-                self.assertIn(task['id'].encode(),raw)
+                self.assertNotIn(task['id'],raw.decode())
+                self.assertNotIn('操作记录',raw.decode())
         self.assertEqual(len(self.server.repository.rows('work_tasks')),1)
         self.assertEqual(task['conversation_id'],'fish:owner')
+        self.assertTrue(self.progress.called)
 
     def test_exit_leaves_workbench_alive_and_reconnect_can_resume(self):
         class Observer:

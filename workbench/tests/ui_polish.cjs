@@ -28,6 +28,7 @@ async function intercept(page){
     const request=route.request(),url=new URL(request.url()),p=decodeURIComponent(url.pathname);
     const json=(data,status=200)=>route.fulfill({status,contentType:'application/json',body:JSON.stringify(data)});
     if(p==='/api/state')return json(state);
+    if(p==='/api/agents')return json({agents:[]});
     if(p==='/api/fish/state')return json({memory:{name:'小鱼',user_name:'你',notes:''},pet:{ready:true},preferences:{},events});
     if(p==='/api/fish/history')return json({messages:historyRows});
     if(p==='/api/fish/chat'){
@@ -65,7 +66,7 @@ async function detailReady(page){await page.locator('#detail-dialog[open] .execu
     await page.waitForURL('**/fish');
     assert.equal(await page.evaluate(()=>window.spaProof),'not-reloaded');
     assert.equal(await page.title(),'小鱼 · 大肥鱼');
-    assert.equal(await page.locator('.nav[aria-current=page]').innerText(),'小鱼');
+    assert.equal(await page.locator('.nav[aria-current=page]').innerText(),'聊天');
     await page.locator('#fish-presence').filter({hasText:'在线'}).waitFor();
     const draft='先梳理一下本周安排\n这是一段还没有发送的草稿';
     await page.locator('#fish-message').fill(draft);

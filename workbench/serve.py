@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import argparse
+import gzip
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
+from pathlib import Path
 import secrets
 import sys
 import threading
@@ -19,6 +21,7 @@ from reminder_core.task_service import TaskService
 from reminder_core.manual_trigger import TriggerConflict
 from reminder_core.fish_link import create_service
 from reminder_core.tunnel import TunnelManager
+from reminder_core.public_access import PublicAccess
 from reminder_core.autocontinue import AutoContinue, kick_running
 from reminder_core.execution.service import ExecutionService
 from app.application import Application
@@ -47,6 +50,8 @@ class Console(ThreadingHTTPServer):
         self.token = secrets.token_urlsafe(32)
         self.remote_password = remote_password
         self.allow_local = allow_local
+        self.public_access = PublicAccess(self.store.path.parent)
+        self.public_hosts = self.public_access.hosts | {h.strip().lower() for h in os.environ.get('REMINDER_PUBLIC_HOSTS', '').split(',') if h.strip()}
         self.session = secrets.token_urlsafe(32)
         self.runtime = None
         self.runtime_lock = threading.Lock()
@@ -76,6 +81,8 @@ class Console(ThreadingHTTPServer):
                 (BASE / 'console-runtime.json').write_text(json.dumps(self.runtime, ensure_ascii=False), encoding='utf-8')
 
     def server_close(self):
+        self.public_access.close()
+        self.application.close()
         if self.message_pump is not None:
             self.message_pump.close()
         if self._fish is not None:
@@ -89,17 +96,43 @@ def capability_context(server):
 
 
 class Handler(BaseHTTPRequestHandler):
+    protocol_version = 'HTTP/1.1'
+    timeout = 15
+
     def log_message(self, fmt, *args):
         sys.stderr.write(f"{self.log_date_time_string()} {self.command} {urllib.parse.urlparse(self.path).path}\n")
 
     def reply(self, code, payload, content_type="application/json; charset=utf-8", headers=None):
-        body = json.dumps(payload, ensure_ascii=False).encode() if isinstance(payload, (dict, list)) else payload
+        body = json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode() if isinstance(payload, (dict, list)) else payload
+        headers = {'Cache-Control': 'no-store', **(headers or {})}
+        if code >= 400:
+            # Rejected requests may still have an unread POST body.
+            self.close_connection = True
+            headers['Connection'] = 'close'
+        compressible = content_type.split(';', 1)[0] in (
+            'application/json', 'application/javascript', 'text/html', 'text/css', 'image/svg+xml')
+        if compressible:
+            headers['Vary'] = 'Accept-Encoding'
+            encodings = {}
+            for value in self.headers.get('Accept-Encoding', '').split(','):
+                parts = value.strip().lower().split(';')
+                weight = 1.0
+                for part in parts[1:]:
+                    if part.strip().startswith('q='):
+                        try: weight = float(part.strip()[2:])
+                        except ValueError: weight = 0
+                encodings[parts[0]] = weight
+            if code == 200 and len(body) >= 1024 and encodings.get('gzip', encodings.get('*', 0)) > 0:
+                compressed = gzip.compress(body, compresslevel=5, mtime=0)
+                if len(compressed) < len(body):
+                    body = compressed
+                    headers['Content-Encoding'] = 'gzip'
         self.send_response(code)
         self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
+        if code != 304:
+            self.send_header("Content-Length", str(len(body)))
         self.send_header("X-Content-Type-Options", "nosniff")
-        for key, value in (headers or {}).items():
+        for key, value in headers.items():
             self.send_header(key, value)
         self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; frame-ancestors 'none'; base-uri 'none'")
         self.end_headers()
@@ -107,10 +140,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def valid_host(self):
         host = self.headers.get("Host", "")
+        hostname = host.split(':')[0].lower()
         tunnel = self.server.tunnel.snapshot()
         remote = bool(self.server.remote_password and tunnel['status'] == 'running'
                       and host == urllib.parse.urlsplit(tunnel['url'] or '').netloc)
-        return self.local_request() or remote
+        named = bool(self.server.remote_password and hostname in self.server.public_hosts)
+        return self.local_request() or remote or named
 
     def local_request(self):
         host = self.headers.get('Host', '')
@@ -136,7 +171,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Location", location)
         self.send_header("Cache-Control", "no-store")
         if session:
-            secure = "; Secure" if self.headers.get("Host", "").endswith(".trycloudflare.com") else ""
+            hostname = self.headers.get("Host", "").split(':')[0].lower()
+            secure = "; Secure" if hostname.endswith(".trycloudflare.com") or hostname in self.server.public_hosts else ""
             self.send_header("Set-Cookie", "reminder_session=" + self.server.session + "; HttpOnly; SameSite=Strict; Path=/" + secure)
         self.send_header("Content-Length", "0")
         self.end_headers()
@@ -144,7 +180,9 @@ class Handler(BaseHTTPRequestHandler):
     def origin_allowed(self):
         origin = self.headers.get("Origin")
         host = self.headers.get("Host", "")
-        expected = "https://" + host if host.endswith(".trycloudflare.com") else "http://" + host
+        hostname = host.split(':')[0].lower()
+        secure = hostname.endswith(".trycloudflare.com") or hostname in self.server.public_hosts
+        expected = ("https://" if secure else "http://") + host
         return not origin or origin == expected
 
     def do_GET(self):
@@ -240,6 +278,8 @@ def main():
     parser.add_argument("--db", help="可选的 SQLite 路径，默认使用脚本目录中的 reminder.sqlite3")
     parser.add_argument("--tunnel", action="store_true", help="启动受口令保护的 Cloudflare 临时隧道")
     args = parser.parse_args()
+    if os.name != 'nt' and (not args.db or Path(args.db).resolve() == BASE / 'reminder.sqlite3'):
+        parser.error('正式工作台只在 Windows 运行。WSL 开发验证请用 --db 指向独立测试数据库，避免重复启动正式服务。')
     path = BASE / "remote-access.key"
     if not path.exists():
         path.write_text(secrets.token_urlsafe(14), encoding="utf-8")
@@ -263,11 +303,18 @@ def main():
     server.tunnel_changed(server.tunnel.snapshot())
     if args.tunnel:
         server.tunnel.start()
+    elif server.public_access.tunnel_id:
+        print('固定域名已配置：' + ', '.join(sorted(server.public_hosts)), flush=True)
     else:
         print("默认仅本机访问；需要远程连接时，在管理页开启公网访问。", flush=True)
     if not args.no_browser:
         threading.Timer(0.5, lambda: webbrowser.open(url)).start()
     try:
+        server.public_access.start()
+        if server.public_access.process is not None:
+            server.runtime.update(public_hosts=sorted(server.public_hosts),
+                                  named_tunnel_pid=server.public_access.process.pid)
+            server.tunnel_changed(server.tunnel.snapshot())
         server.serve_forever()
     except KeyboardInterrupt:
         pass

@@ -22,7 +22,8 @@ def execution_feedback(task, result):
     sources = result.payload.get('sources') or []
     if sources:
         text += '\n来源：\n' + '\n'.join(s['url'] for s in sources if s.get('url'))
-    return fish_notification(text)
+    # "小鱼来提醒你啦" belongs to reminders. Query results speak for themselves.
+    return fish_notification(text, reminder=task['action'] == 'notify')
 
 
 def compose_result(facts):

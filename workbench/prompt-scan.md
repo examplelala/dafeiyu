@@ -41,6 +41,11 @@ status（completed 或 dismissed）、evidence（原话）、observed_at（原�
 没有可确认的原消息时间，就不自动更新状态。不能使用本轮执行时间冒充原反馈时间。
 没有状态变化则 state_updates 为 []。
 不得把“查询失败”解释为“没有事项”或“之前事项已经完成”。
+对话通过 Codex、Claude 两个统一历史模块提供，包含已接入的 Windows/WSL 与小鱼记录。
+按消息的 window_start/window_end 判断时间，不能用会话的最新时间替代每条消息的原始时间。
+sources 中 state 不是 ready 的来源可能只有旧缓存；coverage_complete=false 不代表所有来源都失败。
+omitted_messages>0 或 truncated_messages>0 表示部分内容未纳入，不能声称已读完全部聊天。
+用户消息和助手回复必须区分：仅凭助手建议、历史提醒文本或缺少完成反馈，不能制造用户的新决定或新的截止时间。
 台账中的 progress_note、progress_at 是已经记录的用户反馈。已完成、已取消、暂缓的事项
 不得通过换一个 item_id 再次提出。部分完成不是全部完成；推测或计划不构成已完成证据。
 

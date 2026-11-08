@@ -113,7 +113,7 @@ class SqliteDeliveries:
                 db.execute("UPDATE message_deliveries SET status='unknown',error='发送进程中断，结果待核对',updated_at=? WHERE id=?", (stamp, row['id']))
                 db.execute("UPDATE delivery_attempts SET status='unknown',finished_at=?,error='发送进程中断，结果待核对' WHERE delivery_id=? AND status='sending'", (stamp, row['id']))
                 self.project_legacy(db, row, 'unknown', stamp, '发送进程中断，结果待核对')
-            sql = '''SELECT d.*,m.text,m.kind,m.priority,m.run_id,m.task_id FROM message_deliveries d
+            sql = '''SELECT d.*,m.text,m.kind,m.title,m.source,m.url,m.created_at AS message_created_at,m.priority,m.run_id,m.task_id FROM message_deliveries d
                 JOIN message_intents m ON m.id=d.message_id WHERE d.channel=? AND d.status IN ('pending','retry') AND d.available_at<=?'''
             args = [channel, stamp]
             if message_id:

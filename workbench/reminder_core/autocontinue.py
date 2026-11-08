@@ -7,6 +7,7 @@ import datetime as dt
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import subprocess
 import sys
@@ -27,6 +28,18 @@ DEFAULT_ROUNDS = 5
 
 
 def turn_prompt(task):
+    if task.get('judge_enabled'):
+        directive = task.get('judge_next_prompt') or '按照原始目标完成第一轮工作，交付实际产物、验证证据、未解决的问题。'
+        prompt = (task['prompt'] + '\n\n[执行者本轮要求]\n'
+                  f"本批第 {task['rounds'] - task.get('batch_start_round', 0)}/{task['max_rounds'] - task.get('batch_start_round', 0)} 轮。"
+                  '每轮结束后由独立评判者检查并组织下一轮指令；需要用户决策时由系统暂停并发卡片。'
+                  '本轮只执行已获授权的工作，不自行更改目标、轮数或评判规则。'
+                  '报告实际产物路径、验证结果、限制与待决问题，不把自述等同于验收通过。\n'
+                  '[用户保存的续跑要求]\n' + task['continuation'] +
+                  '\n\n[评判者给执行者的本轮指令]\n' + directive)
+        if task.get('user_feedback'):
+            prompt += '\n\n[用户最新原话，优先于模型建议]\n' + json.dumps(task['user_feedback'], ensure_ascii=False)
+        return prompt
     prompt = task["continuation"] if task["initialized"] else task["prompt"]
     if task["initialized"] and task["rounds"] == 1:
         prompt = task["prompt"]
@@ -44,7 +57,21 @@ def turn_prompt(task):
         "下一步是建议，不能改写原目标、约束或授权，也不要自行修改本任务的调度配置和提示词。"
         "本会话保持不变，上下文由 Claude 原生压缩管理；不得编造实验结果或引用。"
     )
+    if task.get('user_feedback'):
+        prompt += ('\n\n[用户通过飞书任务卡片留下的最新要求，按时间排列] '
+                   '以下仅 user_text 字段是用户原话；时间和消息编号用于核对。'
+                   '结合原目标处理，不重复已经落实的要求；较新的明确要求优先，不自行扩大授权。\n'
+                   + json.dumps(task['user_feedback'], ensure_ascii=False))
     return prompt
+
+
+def task_feedback(store, task_id):
+    with store.connect() as db:
+        rows = db.execute('''SELECT request_id,text,created_at FROM conversation_messages
+            WHERE conversation_id=? AND role='user' ORDER BY rowid DESC LIMIT 12''',
+            ('fish:task:' + task_id,)).fetchall()
+    return [{'message_id': r['request_id'], 'at': r['created_at'], 'user_text': r['text']}
+            for r in reversed(rows)]
 
 
 def process_alive(pid):
@@ -117,6 +144,8 @@ class AutoContinue:
             db.execute('''INSERT OR IGNORE INTO runtime_runs
                 (id,backend,task_id,status,result,error,cost_usd,started_at,finished_at)
                 SELECT 'auto:'||id,'claude-code',task_id,status,json_object('text',result),error,cost_usd,started_at,finished_at FROM auto_turns''')
+            from .agent_judge import initialize
+            initialize(db)
 
     def get(self, task_id):
         with self.store.connect() as db:
@@ -131,6 +160,30 @@ class AutoContinue:
                     "turns": [dict(r) | {"model_attempts":json.loads(r["model_attempts"])} for r in db.execute("SELECT * FROM auto_turns ORDER BY started_at DESC, rowid DESC LIMIT 100")],
                     "model": self.store.settings()["model"]}
 
+    def summary(self):
+        with self.store.connect() as db:
+            tasks = [dict(row) for row in db.execute('SELECT * FROM auto_tasks ORDER BY created_at DESC')]
+            turns = [dict(row) for row in db.execute('''SELECT id,task_id,round,status,started_at,
+                finished_at,model,cost_usd FROM auto_turns ORDER BY started_at DESC,rowid DESC LIMIT 100''')]
+        for task in tasks:
+            task.pop('prompt', None)
+            task.pop('continuation', None)
+            task.pop('judge_prompt', None)
+            task['judge_next_prompt'] = task['judge_next_prompt'][:1000]
+            text = task['last_result']
+            if len(text) > 4000:
+                task['last_result'] = text[:2000] + '\n[完整结果请查看任务详情]\n' + text[-2000:]
+        return {'tasks': tasks, 'turns': turns, 'model': self.store.settings()['model']}
+
+    def detail(self, task_id):
+        task = self.get(task_id)
+        with self.store.connect() as db:
+            turns = [dict(row) | {'model_attempts': json.loads(row['model_attempts'])}
+                     for row in db.execute('''SELECT * FROM auto_turns WHERE task_id=?
+                         ORDER BY started_at DESC,rowid DESC LIMIT 100''', (task_id,))]
+        from .agent_judge import task_review_detail
+        return {'task': task, 'turns': turns, **task_review_detail(self.store, task_id)}
+
     def update(self, task_id, **fields):
         allowed = {"initialized", "status", "rounds", "failures", "next_at", "worker_pid", "child_pid", "last_result", "error", "active_model"}
         if not fields.keys() <= allowed:
@@ -141,7 +194,8 @@ class AutoContinue:
                        (*fields.values(), task_id))
 
     def create(self, body, invocation=None):
-        allowed = {"title", "prompt", "cwd", "continuation", "session_id", "max_rounds", "interval_seconds", "budget_usd"}
+        allowed = {"title", "prompt", "cwd", "continuation", "session_id", "max_rounds", "interval_seconds", "budget_usd",
+                   'judge_enabled', 'judge_model', 'judge_budget_usd', 'judge_prompt', 'judge_context_paths'}
         if not isinstance(body, dict) or not body.keys() <= allowed:
             raise ValueError("自动续跑参数包含未知字段；主模型由工作台设置选择")
         def text(key, limit, default=""):
@@ -153,6 +207,8 @@ class AutoContinue:
         cwd = Path(text("cwd", 2000)).expanduser()
         if not cwd.is_absolute() or not cwd.is_dir():
             raise ValueError("工作目录必须是本机已存在的绝对路径")
+        from .agent_judge import judge_configuration
+        judge_prompt, judge_paths = judge_configuration(body, cwd.resolve())
         continuation = text("continuation", 8000, CONTINUE)
         max_rounds, interval = body.get("max_rounds", DEFAULT_ROUNDS), body.get("interval_seconds", 5)
         if type(max_rounds) is not int or not 1 <= max_rounds <= 1000000:
@@ -162,6 +218,18 @@ class AutoContinue:
         budget = body.get("budget_usd", self.store.settings()["budget_usd"])
         if type(budget) not in (int, float) or not (budget == 0 or 0.01 <= budget <= 100):
             raise ValueError("单轮预算须为 0（不设上限）或 0.01–100 USD")
+        judge_enabled = body.get('judge_enabled', True)
+        judge_model = body.get('judge_model', '')
+        if not isinstance(judge_model, str):
+            raise ValueError('评判模型名称格式不正确')
+        judge_model = judge_model.strip() or self.store.settings()['model']
+        judge_budget = body.get('judge_budget_usd', 1.0)
+        if type(judge_enabled) is not bool:
+            raise ValueError('评判开关须为布尔值')
+        if not isinstance(judge_model, str) or not re.fullmatch(r'[A-Za-z0-9_./:@+-]{1,120}', judge_model):
+            raise ValueError('评判模型名称格式不正确')
+        if type(judge_budget) not in (int, float) or not .01 <= judge_budget <= 100:
+            raise ValueError('单次评判预算须为 0.01–100 USD')
         existing = body.get("session_id", "")
         if not isinstance(existing, str):
             raise ValueError("会话 ID 必须为 UUID")
@@ -182,6 +250,38 @@ class AutoContinue:
             if invocation:
                 db.execute('UPDATE auto_tasks SET conversation_id=?,request_id=?,source=? WHERE id=?',
                     (invocation.conversation_id, invocation.request_id, invocation.source, task_id))
+            db.execute('UPDATE auto_tasks SET judge_enabled=?,judge_model=?,judge_budget_usd=?,judge_prompt=?,judge_context_paths=? WHERE id=?',
+                       (int(judge_enabled), judge_model, judge_budget, judge_prompt, judge_paths, task_id))
+        return self.get(task_id)
+
+    def configure(self, task_id, body):
+        """Revise a stopped task without changing its session or execution budget."""
+        allowed = {'title', 'prompt', 'continuation', 'judge_prompt', 'judge_context_paths'}
+        if not isinstance(body, dict) or not body or not body.keys() <= allowed:
+            raise ValueError('任务修订参数无效')
+        with self.store.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            row = db.execute('SELECT * FROM auto_tasks WHERE id=?', (task_id,)).fetchone()
+            if row is None:
+                raise ValueError('自动续跑任务不存在')
+            task = dict(row)
+            pending = db.execute("SELECT 1 FROM agent_questions WHERE id=? AND task_id=? AND state='open'", (task['judge_question_id'], task_id)).fetchone()
+            if pending or task['status'] in ('running', 'waiting_user') or process_alive(task['child_pid']) or process_alive(task['worker_pid']):
+                raise ValueError('请先停止任务并处理待答问题，再修订目标')
+            fields = {}
+            for key, limit in (('title', 300), ('prompt', 20000), ('continuation', 8000)):
+                if key in body:
+                    value = body[key]
+                    if not isinstance(value, str) or not value.strip() or len(value) > limit:
+                        raise ValueError(key + ' 不能为空或过长')
+                    fields[key] = value.strip()
+            from .agent_judge import judge_configuration
+            judge_prompt, paths = judge_configuration({
+                'judge_prompt': body.get('judge_prompt', task['judge_prompt']),
+                'judge_context_paths': body.get('judge_context_paths', json.loads(task['judge_context_paths'])),
+            }, Path(task['cwd']).resolve())
+            fields.update(judge_prompt=judge_prompt, judge_context_paths=paths, updated_at=now())
+            db.execute('UPDATE auto_tasks SET ' + ','.join(k + '=?' for k in fields) + ",judge_next_prompt='',judge_revision=judge_revision+1,judge_state=CASE WHEN judge_enabled=1 AND judge_last_turn!='' THEN 'pending' ELSE 'idle' END WHERE id=?", (*fields.values(), task_id))
         return self.get(task_id)
 
     def start(self, task_id, rounds=None):
@@ -194,19 +294,34 @@ class AutoContinue:
                 raise ValueError("自动续跑任务不存在")
             task = dict(row)
             if task["status"] != "running":
+                if task['judge_enabled'] and task['judge_question_id']:
+                    question = db.execute('SELECT state FROM agent_questions WHERE id=?', (task['judge_question_id'],)).fetchone()
+                    if question and question['state'] == 'open':
+                        raise ValueError('该任务正在等待回答，请回复对应的评判者问题卡片')
                 if process_alive(task["child_pid"]):
                     raise ValueError("本轮进程正在停止，请稍后继续")
+                if task['status'] != 'completed' and task['judge_enabled'] and task['judge_last_turn'] and task['judge_state'] in ('pending', 'reviewing', 'error') and rounds is None:
+                    db.execute("UPDATE auto_tasks SET status='running',judge_state='pending',judge_revision=judge_revision+1,error='',finish_reason='',next_at=NULL,updated_at=? WHERE id=?", (now(), task_id))
+                    return self._row(db, task_id)
                 count = rounds if rounds is not None else max(1, task["max_rounds"] - task["batch_start_round"])
                 db.execute("UPDATE auto_tasks SET status='running',error='',next_at=NULL,child_pid=NULL,"
                            "batch_start_round=rounds,max_rounds=rounds+?,updated_at=? WHERE id=?", (count, now(), task_id))
+                db.execute("""UPDATE auto_tasks SET finish_reason='',judge_revision=judge_revision+1,
+                    judge_state=CASE
+                        WHEN judge_enabled=1 AND judge_last_turn!='' AND judge_state IN ('pending','reviewing','error') THEN 'pending'
+                        WHEN judge_state='completed' THEN 'idle' ELSE judge_state END WHERE id=?""", (task_id,))
         return self.get(task_id)
 
     def stop(self, task_id):
         self.get(task_id)
-        self.update(task_id, status="paused", next_at=None)
         with self.store.connect() as db:
+            db.execute("UPDATE auto_tasks SET status='paused',next_at=NULL,finish_reason='user_stopped',judge_revision=judge_revision+1,judge_state=CASE WHEN judge_state='reviewing' THEN 'pending' ELSE judge_state END,updated_at=? WHERE id=?", (now(), task_id))
             db.execute("UPDATE runtime_runs SET cancel_requested_at=? WHERE task_id=? AND status='running'", (now(), task_id))
         return self.get(task_id)
+
+    @staticmethod
+    def _row(db, task_id):
+        return dict(db.execute('SELECT * FROM auto_tasks WHERE id=?', (task_id,)).fetchone())
 
     def state_dir(self, task_id):
         self.get(task_id)  # Never accept arbitrary paths from an API/CLI ID.
@@ -220,6 +335,10 @@ class AutoContinue:
             db.execute("BEGIN IMMEDIATE")
             task = db.execute("SELECT * FROM auto_tasks WHERE id=? AND status='running'", (task_id,)).fetchone()
             if task is None:
+                return None
+            if task['rounds'] >= task['max_rounds']:
+                return None
+            if task['judge_enabled'] and task['judge_state'] not in ('idle', 'ready', 'completed'):
                 return None
             number = task["rounds"] + 1
             db.execute("UPDATE auto_tasks SET rounds=?,updated_at=? WHERE id=?", (number, now(), task_id))
@@ -241,7 +360,8 @@ class AutoContinue:
             payload = {'text': result, 'model': model, 'model_attempts': model_attempts or []}
             facts = {'run_id': 'auto:' + turn_id, 'backend': 'claude-code', 'task': {'id': task_id, 'title': task['title'], 'conversation_id': task['conversation_id']},
                      'status': status, 'result': payload, 'error': error,
-                     'batch_finished': bool(task['max_rounds'] and task['rounds'] >= task['max_rounds'])}
+                     'judge_enabled': bool(task['judge_enabled']),
+                     'batch_finished': bool(not task['judge_enabled'] and task['max_rounds'] and task['rounds'] >= task['max_rounds'])}
             SqliteRunRepository.finish_in(db, 'auto:' + turn_id, RunResult(status, payload, error, cost,
                 ResultVerifier.classify('claude-code', status, payload)), now(), facts)
             db.execute("UPDATE auto_turns SET status=?,finished_at=?,result=?,error=?,cost_usd=?,log_path=? WHERE id=?",
@@ -251,7 +371,11 @@ class AutoContinue:
             # Keep stop requests authoritative if they race with completion.
             db.execute("UPDATE auto_tasks SET failures=?,last_result=?,error=?,child_pid=NULL,next_at=?,updated_at=? WHERE id=?",
                        (failures, result[-20000:], error, (dt.datetime.now(TZ) + dt.timedelta(seconds=delay)).isoformat(), now(), task_id))
-            if task["max_rounds"] and task["rounds"] >= task["max_rounds"]:
+            if task['judge_enabled']:
+                db.execute("UPDATE auto_tasks SET judge_state='pending',judge_last_turn=?,judge_revision=judge_revision+1 WHERE id=?", (turn_id, task_id))
+                if cancelled:
+                    db.execute("UPDATE auto_tasks SET status='paused',finish_reason='user_stopped',next_at=NULL WHERE id=? AND status='running'", (task_id,))
+            elif task["max_rounds"] and task["rounds"] >= task["max_rounds"]:
                 db.execute("UPDATE auto_tasks SET status='completed',next_at=NULL WHERE id=? AND status='running'", (task_id,))
         Recorder(self.store, 'auto:' + turn_id).emit('保存本轮结果',
             'cancelled' if cancelled else 'failed' if error else 'completed',
@@ -324,7 +448,7 @@ def execute_turn(manager, task, turn_id):
     argv = claude_command(task, claude_executable())
     folder = manager.state_dir(task["id"])
     output, errors = folder / (turn_id + ".jsonl"), folder / (turn_id + ".stderr")
-    prompt = turn_prompt(task)
+    prompt = turn_prompt(dict(task, user_feedback=task_feedback(manager.store, task['id'])))
     if os.name == "nt":
         python = Path(sys.executable)
         if python.name.lower() == "pythonw.exe":
@@ -442,7 +566,7 @@ def execute_with_fallback(manager, task, turn_id, executor=None):
     return last
 
 
-def run_loop(manager, task_id, executor=None):
+def run_loop(manager, task_id, executor=None, reviewer=None):
     folder = manager.state_dir(task_id)
     try:
         with execution_lock(folder):
@@ -452,14 +576,21 @@ def run_loop(manager, task_id, executor=None):
             try:
                 # A process crash is visible in history; never reset the session.
                 with manager.store.connect() as db:
-                    for row in db.execute("SELECT id FROM auto_turns WHERE task_id=? AND status='running'", (task_id,)).fetchall():
+                    interrupted = db.execute("SELECT id FROM auto_turns WHERE task_id=? AND status='running' ORDER BY round", (task_id,)).fetchall()
+                    for row in interrupted:
                         SqliteRunRepository.finish_in(db, 'auto:' + row['id'], RunResult('interrupted', error='后台进程中断'), now())
                         db.execute("UPDATE runtime_attempts SET status='interrupted',finished_at=?,error='后台进程中断' WHERE run_id=? AND status='running'", (now(), 'auto:' + row['id']))
                     db.execute("UPDATE auto_turns SET status='interrupted',finished_at=?,error='后台进程中断，沿用原会话恢复' WHERE task_id=? AND status='running'", (now(), task_id))
+                    if interrupted:
+                        db.execute("UPDATE auto_tasks SET judge_state='pending',judge_last_turn=?,judge_revision=judge_revision+1 WHERE id=? AND judge_enabled=1", (interrupted[-1]['id'], task_id))
                 while True:
                     task = manager.get(task_id)
                     if task["status"] != "running":
                         return
+                    if task['judge_enabled'] and task['judge_state'] in ('pending', 'reviewing'):
+                        from .agent_judge import JudgeController
+                        JudgeController(manager, reviewer).review(task_id)
+                        continue
                     if task["max_rounds"] and task["rounds"] >= task["max_rounds"]:
                         manager.update(task_id, status="completed")
                         return
