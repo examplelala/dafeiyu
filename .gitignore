@@ -25,6 +25,10 @@ companion/runtime/
 companion/electron/
 companion/research/*.tgz
 
+# ---- 生成产物与本地工具状态 ----
+output/
+.claude/
+
 # ---- Python ----
 __pycache__/
 *.py[cod]
