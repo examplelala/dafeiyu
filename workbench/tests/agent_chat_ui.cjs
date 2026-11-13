@@ -12,7 +12,8 @@ const rows=Object.fromEntries(agents.map(({id})=>[id,Array.from({length:49},(_,i
  id:id+i,time:'11-08 22:20',sender:i%2?'bot':'user',type:'text',text:'一起核对最近的工作进展。'.repeat(12)})).concat({
  id:id+'permission',time:'11-08 22:21',sender:'bot',type:'card',card:{title:'权限请求',color:'orange',markdown:'请核对这项演示操作。',
  buttons:[{label:'允许',replyable:true},{label:'拒绝',replyable:true}]}})]));
-const sends=[],errors=[];let failSend=false;
+const sends=[],deletes=[],errors=[];let failSend=false;
+const sessionRows=Object.fromEntries(agents.map(a=>[a.id,[{id:'s2',active:true,name:'当前会话'},{id:'s1',active:false,name:'上一段讨论',agent_session_id:'demo-session'}]]));
 async function intercept(page){
  page.on('pageerror',error=>errors.push(error.message));
  await page.route('**/*',async route=>{
@@ -24,17 +25,24 @@ async function intercept(page){
   if(/^\/api\/agents\/(bailong|daxiaojie)\/avatar$/.test(p))return route.fulfill({status:200,contentType:'image/png',body:fs.readFileSync(path.join(staticRoot,'brand.png'))});
   if(p==='/api/fish/state')return json({memory:{name:'小鱼',notes:''},pet:{ready:true},preferences:{},events:[]});
   if(p==='/api/fish/history')return json({messages:Array.from({length:30},(_,i)=>({role:i%2?'assistant':'user',content:'演示聊天记录。'.repeat(15)}))});
-  const match=p.match(/^\/api\/agents\/(bailong|daxiaojie)\/(state|messages|send)$/);
+  const deletion=p.match(/^\/api\/agents\/(bailong|daxiaojie)\/sessions\/delete$/);
+  if(deletion){
+    const id=deletion[1],body=request.postDataJSON();deletes.push({id,...body});
+    sessionRows[id]=sessionRows[id].filter(row=>row.id!==body.session_id);
+    return json({deleted:true,session_id:body.session_id});
+  }
+  const match=p.match(/^\/api\/agents\/(bailong|daxiaojie)\/(state|messages|send|events)$/);
   if(match){
    const [,id,action]=match;
    if(action==='state')return json({name:agents.find(a=>a.id===id).name,available:true,active:'s2',open_url:'https://applink.feishu.cn/',
-    sessions:[{id:'s2',active:true,name:'当前会话'},{id:'s1',active:false,name:'上一段讨论',agent_session_id:'demo-session'}]});
-   if(action==='messages')return json({messages:rows[id]});
+    sessions:sessionRows[id]});
+   if(action==='events')return route.fulfill({status:200,contentType:'text/event-stream',body:'retry: 60000\nevent: reset\nid: 0\ndata: {"messages":[]}\n\n'});
+   if(action==='messages')return json({messages:rows[id],cursor:0});
    assert.equal(request.headers()['x-reminder-token'],'fixture-token');
    if(failSend){failSend=false;return json({error:'演示发送失败'},503);}
    const text=request.postDataJSON().text;sends.push({id,text});
    rows[id].push({id:id+'sent'+sends.length,sender:'user',type:'text',text});
-   return json({sent:true});
+   return json({sent:true,message:rows[id].at(-1)});
   }
   if(p.startsWith('/api/'))throw Error('Unexpected API: '+p);
   const file=path.join(staticRoot,p==='/'||p==='/fish'?'index.html':p.slice(1));
@@ -103,7 +111,18 @@ async function geometry(page,id){
   await page.locator('#bailong .agent-error').filter({hasText:'演示发送失败'}).waitFor();
   assert.equal(await page.locator('#agent-input-bailong').inputValue(),'保留我的草稿');
   await show(page,'daxiaojie');assert.equal(await page.locator('#agent-input-daxiaojie').inputValue(),'');
+  const target=page.locator('#daxiaojie .agent-session').filter({hasText:'上一段讨论'});
+  assert.equal(await target.locator('.agent-session-name').getAttribute('title'),'上一段讨论');
+  page.once('dialog',dialog=>dialog.dismiss());await target.locator('.agent-session-delete').click();
+  assert.equal(deletes.length,0);assert(await target.count());
+  page.once('dialog',dialog=>dialog.accept());await target.locator('.agent-session-delete').click();
+  await target.waitFor({state:'detached'});
+  assert.deepEqual(deletes,[{id:'daxiaojie',session_id:'s1',agent_session_id:'demo-session'}]);
+  assert.equal(await page.locator('#daxiaojie .agent-session').count(),1);
+  await page.reload();await page.locator('#daxiaojie .agent-session').waitFor();
+  assert.equal(await page.locator('#daxiaojie .agent-session').filter({hasText:'上一段讨论'}).count(),0);
+
   await page.close();assert.deepEqual(errors,[]);
-  console.log(JSON.stringify({layouts:reports,feishuAvatars:true,permissionButton:true,immediateRefresh:true,draftPersistence:true,failedSendPreservesDraft:true,pageErrors:errors,realRequests:0}));
+  console.log(JSON.stringify({layouts:reports,feishuAvatars:true,permissionButton:true,immediateRefresh:true,draftPersistence:true,failedSendPreservesDraft:true,singleSessionDelete:true,deleteCancel:true,deletePersistsReload:true,pageErrors:errors,realRequests:0}));
  }finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

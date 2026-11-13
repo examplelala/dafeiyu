@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+  <meta name="reminder-token" content="{{TOKEN}}">
+  <title>鱼缸 · 大肥鱼</title>
+  <link rel="icon" href="/brand.png" type="image/png">
+  <link rel="stylesheet" href="/tank.css">
+  <script src="/tank.js" defer></script>
+</head>
+<body>
+  <div class="water" aria-hidden="true">
+    <i class="light light-a"></i><i class="light light-b"></i>
+    <div class="bubbles" id="bubbles"></div>
+  </div>
+  <a class="tank-back" href="/" aria-label="回到工作台">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg><span>工作台</span>
+  </a>
+  <button class="tank-full" id="tank-full" type="button" aria-label="全屏" title="全屏">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+  </button>
+  <main class="tank" id="tank">
+    <div class="fish-stage" id="fish-stage" role="img" aria-label="大肥鱼在鱼缸里游来游去，点一下会有回应">
+      <div class="fish-anchor">
+        <div class="fish-squash" id="fish-squash">
+          <div class="fish-float">
+            <video class="fish-layer" id="fish-a" muted playsinline preload="auto"></video>
+            <video class="fish-layer" id="fish-b" muted playsinline preload="auto"></video>
+          </div>
+        </div>
+      </div>
+      <p class="tank-hint" id="tank-ready">轻点小鱼，或说句话～</p>
+    </div>
+    <div class="bubble" id="tank-bubble" role="status" aria-live="polite" hidden><div class="bubble-text" id="tank-bubble-text"></div></div>
+    <form class="tank-chat" id="tank-chat">
+      <label class="sr-only" for="tank-input">和小鱼说句话</label>
+      <input id="tank-input" maxlength="2000" placeholder="想和我说点什么…" autocomplete="off" enterkeyhint="send">
+      <button id="tank-send" type="submit" disabled>发送</button>
+    </form>
+  </main>
+</body>
+</html>

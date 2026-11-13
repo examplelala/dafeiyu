@@ -261,6 +261,14 @@ class RankTopicsTests(unittest.TestCase):
                             'deadline': '2026-10-31T10:00:00+08:00'}]}
         self.assertEqual(speech.rank_topics(facts, self.now, {'item:a': '2026-10-30'}), [])
 
+    def test_notify_at_is_used_when_there_is_no_deadline(self):
+        facts = {'items': [{'item_id': 'a', 'title': '查通知', 'status': 'open',
+                            'notify_at': '2026-10-31T10:00:00+08:00'}]}
+        topics = speech.rank_topics(facts, self.now)
+        self.assertEqual([t['key'] for t in topics], ['item:a'])
+        self.assertEqual(topics[0]['priority'], 1)
+        self.assertIn('提醒', topics[0]['text'])
+
     def test_completed_cancelled_and_deferred_items_are_not_random_topics(self):
         for status in ('completed', 'cancelled', 'deferred'):
             with self.subTest(status=status):

@@ -88,3 +88,6 @@
   .agent-layout{flex-direction:column}
   .agent-aside{width:100%;position:static}
 }
+
+.agent-session-actions .agent-session-delete{color:#b34e48;margin-left:auto}
+.agent-session-actions .agent-session-delete:hover{background:#fff1ef;border-color:#e3b7b2}

@@ -4,7 +4,7 @@ body.workbench-page{font-size:14px;line-height:1.7}
 .workbench-page .sidebar{width:var(--sidebar-width);padding:22px 14px 18px;overflow:hidden}
 .sidebar-head{display:flex;align-items:center;gap:8px;flex-shrink:0;margin:0 2px 24px}
 .workbench-page .sidebar-head .brand{flex:1;min-width:0;margin:0;padding:3px;font-size:16px;gap:9px}
-.sidebar-head .brand>span{min-width:0;white-space:nowrap}.sidebar-head .brand img{width:30px;height:30px}.sidebar-head .brand small{font-size:9px}
+.sidebar-head .brand>span{min-width:0;white-space:nowrap}.sidebar-head .brand img{width:30px;height:30px}.sidebar-head .brand small{font-size:11px}
 .workbench-page #nav-close{position:static;display:inline-flex;flex-shrink:0;min-width:28px;min-height:28px;width:28px;height:28px;color:var(--muted);border-radius:7px}
 #nav-close svg{width:16px;height:16px}.workbench-page #menu-toggle{display:inline-flex;min-width:32px;min-height:32px}
 .sidebar-primary{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#cbd3e6 transparent;padding:2px 0 8px}
@@ -15,7 +15,7 @@ body.workbench-page{font-size:14px;line-height:1.7}
 .nav-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .nav-external-mark{margin-left:auto}.nav-external-mark svg{width:13px;height:13px}
 .workbench-page .sidebar-bottom{flex-shrink:0;margin-top:12px;padding-top:10px;border-top:1px solid var(--line)}
-.workbench-page .sidebar-footer{margin:12px 12px 0;padding-top:12px;border-top:0;flex-wrap:wrap}
+.workbench-page .sidebar-footer{margin:12px 12px 0;padding-top:12px;border-top:0;flex-wrap:wrap;font-size:11px}
 .workbench-page .sidebar-primary>.nav{margin:5px 0;min-height:43px}
 .nav-tools>summary{display:flex;align-items:center;gap:10px;min-height:43px;padding:9px 12px;color:var(--muted);font-size:13px;list-style:none;cursor:pointer;border-radius:9px}
 .nav-tools>summary::-webkit-details-marker{display:none}
@@ -44,6 +44,7 @@ body.nav-resizing,body.nav-resizing *{cursor:col-resize!important;user-select:no
  .workbench-page.nav-collapsed main{margin-left:0;width:100%}
 }
 body.workbench-page .topbar{height:62px;gap:12px}
+.workbench-page .connection{font-size:11px;color:var(--muted)}
 body.workbench-page .page-head{margin:24px auto 20px;gap:16px}
 body.workbench-page .page-head h1{font-size:24px;line-height:1.4;letter-spacing:-.025em;font-weight:600;margin:0}
 .workbench-page .page-actions{gap:8px;flex-wrap:wrap}
@@ -92,6 +93,24 @@ body.workbench-page .page-head h1{font-size:24px;line-height:1.4;letter-spacing:
 .workbench-page #fish .conversation-head{padding:18px 22px}.workbench-page #fish .conversation-title{font-size:20px}
 .workbench-page #fish .companion-aside .panel{padding:20px;border-radius:var(--panel-radius)}.workbench-page #fish .panel-heading h2{font-size:14px}
 .workbench-page #fish .controls>button{min-height:38px;font-size:12px}
+
+/* Keep counts prominent and supporting information readable at every width. */
+.workbench-page .metric-value{color:var(--ink);font-weight:600;letter-spacing:-.02em}
+.workbench-page .metric-label>[data-icon]{color:var(--muted);background:transparent}
+.workbench-page .metric-foot{font-size:12px;line-height:1.6}
+.workbench-page .metric-track,.workbench-page .metric-dot{display:none}
+.workbench-page :is(.chart-legend,.chart-foot,.bar-date,.clock-content>span,.countdown){font-size:12px;color:var(--muted)}
+.workbench-page .chart-foot{flex-wrap:wrap;gap:4px 12px}
+.workbench-page .chart-foot #week-failed{color:#8a5b1e}
+.workbench-page .scan-row :is(b,#next-scan,.badge){font-size:12px}
+.workbench-page .scan-row #next-scan{color:var(--muted)}
+.workbench-page .ai-snapshot :is(.snapshot-result,.batch-number small){font-size:12px;color:var(--muted)}
+.workbench-page .ai-snapshot td[data-label]:before{font-size:11px;color:var(--muted)}
+.workbench-page #fish :is(.message small,.event small,.controls small,.panel-heading>span,.presence){font-size:12px}
+.workbench-page #fish .conversation-head .eyebrow{font-size:11px;letter-spacing:.02em}
+.workbench-page #fish .conversation-head p:last-child{font-size:12px;text-wrap:pretty}
+.workbench-page .agent-view :is(.agent-msg small,.agent-presence,.agent-connection){font-size:12px;color:var(--muted)}
+.workbench-page .agent-view .agent-identity .eyebrow{font-size:11px;letter-spacing:.02em}
 @media(max-width:1000px) and (min-width:761px){.workbench-page .dashboard-grid{grid-template-columns:minmax(0,1fr)}.workbench-page .page-actions .button{font-size:11px}}
 @media(max-width:760px){
  :root{--control-height:42px;--content-gap:16px}
@@ -122,9 +141,9 @@ body:is([data-view=fish],[data-view=bailong],[data-view=daxiaojie]) main>footer{
 .workbench-page :is(#fish,.agent-view) :is(#fish-chat-form,.agent-composer):focus-within{border-color:#94a2d3;box-shadow:0 0 0 3px #586bb114}
 .workbench-page :is(#fish,.agent-view) .chat-composer :is(#fish-message,textarea){display:block;width:100%;resize:none;min-height:56px;max-height:180px;padding:2px 0;border:0;border-radius:0;background:transparent;outline:none;box-shadow:none;color:var(--ink);font-size:16px;line-height:1.65;overflow-y:auto}
 .workbench-page :is(#fish,.agent-view) .chat-composer .composer-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:7px;min-height:38px}
-.workbench-page :is(#fish,.agent-view) .chat-composer .composer-foot small{flex:1;font-size:11px;color:var(--muted)}
+.workbench-page :is(#fish,.agent-view) .chat-composer .composer-foot small{flex:1;font-size:12px;color:var(--muted)}
 .workbench-page :is(#fish,.agent-view) .chat-composer :is(#fish-send,[data-send]){min-width:76px;min-height:36px;padding:7px 13px;border-radius:10px;font-size:12px;background:var(--blue);border-color:var(--blue);color:white}
-.workbench-page :is(#fish,.agent-view) .chat-note{margin:11px 18px 14px;font-size:10px;line-height:1.6;flex-shrink:0;color:var(--muted)}
+.workbench-page :is(#fish,.agent-view) .chat-note{margin:12px 18px;font-size:11px;line-height:1.6;flex-shrink:0;color:var(--muted)}
 .workbench-page .agent-aside{width:auto;min-width:0;position:static;max-height:calc(100dvh - 154px);overflow-y:auto;overscroll-behavior:contain}
 .workbench-page .agent-view .chat-aside-toggle{display:none}
 .workbench-page .agent-view .agent-heading-actions{flex-shrink:0}
@@ -155,12 +174,13 @@ body:is([data-view=fish],[data-view=bailong],[data-view=daxiaojie]) main>footer{
  .workbench-page :is(#fish,.agent-view) .chat-conversation .conversation-head{padding:14px 16px;gap:10px}
  .workbench-page :is(#fish,.agent-view) .chat-messages{padding:18px 14px}
  .workbench-page :is(#fish,.agent-view) :is(#fish-chat-form,.agent-composer){margin:0 10px;padding:9px 11px}
- .workbench-page :is(#fish,.agent-view) .chat-composer .composer-foot small{font-size:9px}
- .workbench-page :is(#fish,.agent-view) .chat-note{font-size:9px;margin:9px 12px 11px}
+ .workbench-page .chart-summary{flex-wrap:wrap;gap:8px}
+ .workbench-page .chart-legend{flex-basis:100%;margin-left:0;gap:8px}
+ .workbench-page :is(#fish,.agent-view) .chat-note{margin:8px 12px 12px}
  .workbench-page .agent-view .agent-identity{gap:10px}
  .workbench-page .agent-view .agent-avatar{width:38px;height:38px;border-radius:12px}
  .workbench-page .agent-view .agent-identity h2{font-size:18px;margin-bottom:5px}
- .workbench-page .agent-view .agent-connection{font-size:10px;line-height:1.6}
+ .workbench-page .agent-view .agent-connection{line-height:1.6}
  .workbench-page .agent-view .agent-heading-actions button{padding:8px 10px;min-height:36px}
 }
 @media(max-height:550px){
@@ -169,3 +189,134 @@ body:is([data-view=fish],[data-view=bailong],[data-view=daxiaojie]) main>footer{
  .workbench-page :is(#fish,.agent-view) .chat-note{margin:6px}
  .workbench-page :is(#fish,.agent-view) .chat-messages{padding:12px 16px}
 }
+
+/* Full-screen chat: keep only the assistant switcher and the conversation. */
+.workbench-page .chat-focus-toggle{display:inline-flex;align-items:center;gap:6px;margin-left:auto;min-height:40px;padding:8px 13px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--muted);font-size:12px;white-space:nowrap;cursor:pointer;touch-action:manipulation}
+.workbench-page .chat-focus-toggle:hover{background:var(--accent-tint);color:var(--accent-strong)}
+.workbench-page .chat-focus-toggle[hidden]{display:none}
+.workbench-page .chat-focus-toggle[aria-pressed=true]{background:var(--accent-soft);color:var(--accent-strong);border-color:transparent}
+html.chat-focus,html.chat-focus body{overflow:hidden}
+html.chat-focus .workbench-page #section-navigation{position:fixed;top:0;left:0;right:0;z-index:56;min-height:0;height:56px;padding:8px 16px;flex-wrap:nowrap;background:var(--bg);border-bottom:1px solid var(--line)}
+html.chat-focus .workbench-page #section-navigation .section-links{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
+html.chat-focus .workbench-page :is(#fish,.agent-view) .chat-conversation{position:fixed;top:56px;left:0;right:0;bottom:0;z-index:55;height:auto;min-height:0;border:0;border-radius:0}
+html.chat-focus .workbench-page :is(#fish,.agent-view) .chat-conversation .conversation-head{padding:10px max(22px,calc((100% - 1040px)/2))}
+html.chat-focus .workbench-page :is(#fish,.agent-view) .chat-conversation .conversation-head .eyebrow{display:none}
+html.chat-focus .workbench-page :is(#fish,.agent-view) .chat-messages{padding-inline:max(24px,calc((100% - 1000px)/2))}
+html.chat-focus .workbench-page :is(#fish,.agent-view) :is(#fish-chat-form,.agent-composer){margin-inline:max(18px,calc((100% - 1000px)/2))}
+html.chat-compact .workbench-page :is(#fish,.agent-view) .chat-note{display:none}
+html.chat-compact .workbench-page :is(#fish,.agent-view) :is(#fish-chat-form,.agent-composer){margin-bottom:14px}
+@media(max-width:600px){
+ html.chat-focus .workbench-page #section-navigation{height:52px;padding:6px 10px}
+ html.chat-focus .workbench-page :is(#fish,.agent-view) .chat-conversation{top:52px}
+ html.chat-focus .workbench-page :is(#fish,.agent-view) .chat-conversation .conversation-head{padding:8px 14px}
+ html.chat-focus .workbench-page :is(#fish,.agent-view) .chat-messages{padding-inline:14px}
+ html.chat-focus .workbench-page :is(#fish,.agent-view) :is(#fish-chat-form,.agent-composer){margin-inline:10px;margin-bottom:10px}
+ .workbench-page .chat-focus-toggle [data-chat-focus-label]{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+}
+
+/* Per-assistant identity: the whole page takes the current assistant's colors. */
+body[data-view=bailong]{--accent:#2b7a93;--accent-strong:#1c5d73;--accent-soft:#ddeff5;--accent-tint:#eff7fa;--bg:#f3f8fa;--line:#d9e8ee;--agent-user-bubble:#e3f1f6;--agent-bot-bubble:#f4f9fb}
+body[data-view=daxiaojie]{--accent:#b0506c;--accent-strong:#8e3a54;--accent-soft:#f7e3ea;--accent-tint:#fcf2f5;--bg:#fbf6f7;--line:#efdfe4;--agent-user-bubble:#f8e8ee;--agent-bot-bubble:#fdf6f8}
+body:is([data-view=bailong],[data-view=daxiaojie]){--blue:var(--accent);--green:var(--accent);--pale:var(--accent-soft);accent-color:var(--accent);transition:background-color .25s}
+.workbench-page .agent-view .chat-conversation{border-top:3px solid var(--accent)}
+.workbench-page .agent-view .chat-conversation .conversation-head{background:linear-gradient(180deg,var(--accent-tint),var(--surface));border-bottom-color:var(--line)}
+.workbench-page .agent-view .agent-identity .eyebrow{color:var(--accent);font-weight:600;letter-spacing:.04em;margin-bottom:4px}
+.workbench-page .agent-view .agent-identity h2{color:var(--accent-strong)}
+.workbench-page .agent-view .agent-identity-text{min-width:0}
+.workbench-page .agent-view .agent-title-row{display:flex;align-items:center;gap:9px;min-width:0}
+.workbench-page .agent-view .agent-title-row h2{margin:0;flex:none}
+.workbench-page :is(.agent-view,.chat-focus-slot) .agent-session-chip{min-width:0;max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;line-height:1.5;padding:2px 9px;border-radius:999px;background:var(--accent-soft);color:var(--accent-strong)}
+.workbench-page :is(.agent-view,.chat-focus-slot) .agent-session-chip[hidden]{display:none}
+.workbench-page .agent-view .agent-connection{margin-top:4px}
+.workbench-page .agent-view .agent-avatar{box-shadow:0 0 0 2px var(--surface),0 0 0 4px var(--accent-soft)}
+.workbench-page .agent-view .agent-message-avatar{background:var(--accent-soft);color:var(--accent-strong)}
+.workbench-page .agent-view .agent-msg .agent-text{background:var(--agent-bot-bubble);color:var(--ink);border:1px solid var(--line)}
+.workbench-page .agent-view .agent-msg.user .agent-text{background:var(--agent-user-bubble);border-color:transparent}
+.workbench-page .agent-view .agent-card{border-color:var(--line)}
+.workbench-page .agent-view .agent-messages .empty{white-space:pre-line;line-height:2}
+.workbench-page .agent-view :is(.agent-composer){border-color:var(--line)}
+.workbench-page .agent-view .agent-composer:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.workbench-page .agent-view .agent-session.active .agent-session-name{color:var(--accent-strong)}
+.workbench-page .agent-view .agent-session-actions .current{background:var(--accent-soft);border-color:transparent;color:var(--accent-strong)}
+.workbench-page .agent-view :focus-visible{outline-color:var(--accent)}
+body:is([data-view=bailong],[data-view=daxiaojie]) .section-link[aria-current=page]{box-shadow:inset 0 -2px 0 var(--accent)}
+/* Header toolbar: 停止 / 飞书 always; 会话 / 新会话 only in full-screen, where the side list is hidden. */
+.workbench-page :is(.agent-view,.chat-focus-slot) .agent-toolbar{display:flex;align-items:center;gap:6px}
+.workbench-page :is(.agent-view,.chat-focus-slot) .agent-toolbar .focus-only{display:none}
+.workbench-page :is(.agent-view,.chat-focus-slot) .agent-tool{display:inline-flex;align-items:center;gap:4px;font-size:11px;padding:7px 11px;white-space:nowrap;background:var(--surface);border-color:var(--line);color:var(--accent-strong)}
+.workbench-page :is(.agent-view,.chat-focus-slot) .agent-tool:hover{background:var(--accent-tint)}
+.workbench-page :is(.agent-view,.chat-focus-slot) .agent-tool[aria-expanded=true]{background:var(--accent-soft);border-color:transparent}
+.workbench-page :is(.agent-view,.chat-focus-slot) .agent-stop{color:#a4473f}
+.workbench-page :is(.agent-view,.chat-focus-slot) .agent-stop:hover{background:#fff1ef;border-color:#e8c3bd}
+/* Full-screen: the session list becomes a right-hand drawer. */
+html.chat-focus .workbench-page #section-navigation{background:var(--accent-tint)}
+html.chat-focus .workbench-page .agent-view .chat-conversation{border-top:0}
+html.chat-focus .workbench-page .agent-view .agent-aside{position:fixed;top:56px;right:0;bottom:0;z-index:57;width:min(340px,88vw);max-height:none;display:none;overflow-y:auto;background:var(--surface);border-left:1px solid var(--line);box-shadow:-12px 0 40px #1d2a3a1f}
+html.chat-focus .workbench-page .agent-view.aside-expanded .agent-aside{display:block}
+html.chat-focus .workbench-page .agent-view .agent-aside .panel{border:0;border-radius:0}
+html.chat-focus .workbench-page .agent-view .chat-aside-toggle{display:none}
+@media(max-width:900px){
+ .workbench-page :is(.agent-view,.chat-focus-slot) .agent-session-chip{max-width:160px}
+}
+@media(max-width:600px){
+ .workbench-page :is(#fish,.agent-view).agent-view .chat-conversation .conversation-head{flex-wrap:wrap}
+ .workbench-page .agent-view .agent-heading-actions{width:100%}
+ .workbench-page .agent-view .conversation-head>.agent-identity{flex:1 1 100%}
+ .workbench-page .agent-view .agent-title-row h2{font-size:18px}
+ .workbench-page :is(.agent-view,.chat-focus-slot) .agent-toolbar{flex:1;justify-content:flex-end;flex-wrap:wrap}
+ .workbench-page :is(.agent-view,.chat-focus-slot) .agent-session-chip{max-width:130px}
+ html.chat-focus .workbench-page .agent-view .agent-aside{top:52px}
+ html.chat-focus .workbench-page :is(.agent-view,.chat-focus-slot) .agent-toolbar [data-open]{display:none}
+}
+
+/* 停止 exists only while a task runs. */
+.workbench-page :is(.agent-view,.chat-focus-slot) .agent-tool[hidden]{display:none}
+.workbench-page :is(.agent-view,.chat-focus-slot) .agent-tool{border:1px solid var(--line);border-radius:10px;cursor:pointer;min-height:34px}
+.workbench-page :is(.agent-view,.chat-focus-slot) .agent-stop{color:#fff;background:#c0503f;border-color:#c0503f;font-weight:550}
+.workbench-page :is(.agent-view,.chat-focus-slot) .agent-stop:hover{background:#a8412f;border-color:#a8412f}
+.workbench-page :is(.agent-view,.chat-focus-slot) .agent-stop:disabled{opacity:.7;cursor:progress}
+.workbench-page :is(.agent-view,.chat-focus-slot) .agent-stop i{width:7px;height:7px;border-radius:50%;background:#fff;animation:agent-pulse 1.4s ease-in-out infinite}
+@keyframes agent-pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.35;transform:scale(.7)}}
+@media(prefers-reduced-motion:reduce){.workbench-page :is(.agent-view,.chat-focus-slot) .agent-stop i{animation:none}}
+.workbench-page .agent-view.agent-running .agent-presence i{background:#c0503f}
+
+/* Full-screen: one top bar = assistant tabs + current session + actions; the chat header row is gone. */
+.workbench-page .chat-focus-slot{display:none}
+html.chat-compact .workbench-page .chat-focus-slot{display:flex;align-items:center;gap:10px;flex:1;min-width:0}
+html.chat-compact .workbench-page .chat-focus-slot:empty{display:none}
+html.chat-compact .workbench-page .chat-focus-toggle{margin-left:0}
+html.chat-compact .workbench-page .chat-focus-slot .agent-session-chip{margin-right:auto;font-size:12px;padding:3px 11px}
+html.chat-compact .workbench-page .chat-focus-slot .agent-toolbar{margin-left:auto}
+html.chat-focus .workbench-page .chat-focus-slot .focus-only{display:inline-flex}
+html.chat-compact .workbench-page .chat-focus-slot .fish-heading-actions{display:flex;align-items:center;gap:10px;margin-left:auto}
+html.chat-compact .workbench-page .chat-focus-slot .fish-heading-actions .presence{display:none}
+html.chat-compact .workbench-page .chat-focus-slot button:not(.agent-tool){min-height:34px;padding:7px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--accent-strong);font-size:12px;cursor:pointer}
+html.chat-compact .workbench-page :is(#fish,.agent-view) .chat-conversation .conversation-head{display:none}
+@media(max-width:600px){
+ html.chat-compact .workbench-page #section-navigation .section-link{font-size:0;gap:0;padding:6px 8px;min-height:38px}
+ html.chat-compact .workbench-page #section-navigation .section-link :is(img,.agent-nav-avatar){width:24px;height:24px}
+ html.chat-compact .workbench-page .chat-focus-slot{gap:6px}
+ html.chat-compact .workbench-page .chat-focus-slot .agent-session-chip{display:none}
+ html.chat-compact .workbench-page .chat-focus-slot .agent-tool{padding:6px 9px}
+ html.chat-compact .workbench-page .chat-focus-slot .agent-tool:not(.agent-stop) .tool-label{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+ html.chat-compact .workbench-page .chat-focus-slot .agent-open{display:none}
+ html.chat-compact .workbench-page .chat-focus-toggle{padding:8px 10px}
+}
+
+/* Full-screen composer: one row, send button beside the text, no hint line. */
+html.chat-compact .workbench-page :is(#fish,.agent-view) :is(#fish-chat-form,.agent-composer){display:flex;align-items:flex-end;gap:10px;padding:8px 8px 8px 14px}
+html.chat-compact .workbench-page :is(#fish,.agent-view) .chat-composer :is(#fish-message,textarea){flex:1;min-width:0;min-height:42px;padding:8px 0}
+html.chat-compact .workbench-page :is(#fish,.agent-view) .chat-composer .composer-foot{flex:none;margin:0;min-height:0;gap:8px}
+html.chat-compact .workbench-page :is(#fish,.agent-view) .chat-composer .composer-foot small{display:none}
+html.chat-compact .workbench-page :is(#fish,.agent-view) .chat-composer :is(#fish-send,[data-send]){min-height:40px}
+
+/* Normal (non-full-screen) chat pages share the compact layout; on narrow screens the session list is a drawer too. */
+.workbench-page .agent-view .agent-aside .panel-close{display:none}
+@media(max-width:900px){
+ html.chat-compact .workbench-page .chat-focus-slot .focus-only{display:inline-flex}
+ html.chat-compact .workbench-page .agent-view .chat-aside-toggle{display:none}
+ html.chat-compact .workbench-page .agent-view .agent-aside{position:fixed;top:0;right:0;bottom:0;z-index:57;width:min(340px,88vw);max-height:none;display:none;overflow-y:auto;background:var(--surface);border-left:1px solid var(--line);box-shadow:-12px 0 40px #1d2a3a1f}
+ html.chat-compact .workbench-page .agent-view.aside-expanded .agent-aside{display:block}
+ html.chat-compact .workbench-page .agent-view .agent-aside .panel{border:0;border-radius:0}
+}
+@media(max-width:600px){html.chat-compact .workbench-page :is(#fish,.agent-view) :is(#fish-chat-form,.agent-composer){margin-bottom:10px}}

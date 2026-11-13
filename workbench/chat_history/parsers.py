@@ -90,10 +90,12 @@ def parse_claude(row, meta):
         meta['cwd'] = row['cwd']
     if row.get('sessionId'):
         meta['native_id'] = row['sessionId']
-    if row.get('type') == 'summary' and row.get('summary'):
-        meta['title'] = clean(row['summary'])[:180]
-    if row.get('type') == 'custom-title' and row.get('customTitle'):
-        meta['title'] = clean(row['customTitle'])[:180]
+    title_fields = {'summary': ('summary', 10), 'ai-title': ('aiTitle', 20),
+                    'custom-title': ('customTitle', 30)}
+    title_field, priority = title_fields.get(row.get('type'), ('', 0))
+    if title_field and row.get(title_field) and priority >= meta.get('title_priority', 0):
+        meta['title'] = clean(row[title_field])[:180]
+        meta['title_priority'] = priority
     msg = row.get('message') or {}
     if not isinstance(msg, dict) or msg.get('role') not in ('user', 'assistant'):
         return []

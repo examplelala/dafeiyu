@@ -1,0 +1,172 @@
+/* Full-screen fish tank: one giant companion, a quiet aquarium, and nothing else. */
+:root{
+  --tank-ink:#eaf8f5;--tank-muted:#a8ccca;--tank-deep:#04131b;
+  --tank-glass:rgba(4,26,34,.5);--tank-line:rgba(205,246,240,.2);
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{
+  margin:0;overflow:hidden;background:
+    radial-gradient(120% 90% at 50% 4%,#155564 0%,#0b3341 34%,#071f2a 66%,#04131b 100%);
+  color:var(--tank-ink);
+  font:15px/1.65 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif;
+  -webkit-font-smoothing:antialiased;overscroll-behavior:none;
+}
+body:after{
+  content:"";position:fixed;inset:0;pointer-events:none;z-index:1;
+  background:radial-gradient(90% 70% at 50% 45%,transparent 52%,rgba(1,10,15,.5) 100%);
+}
+button,input{font:inherit}
+button{cursor:pointer}
+svg{width:17px;height:17px;display:block;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+[hidden]{display:none!important}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}
+
+/* Water: soft light shafts, rising bubbles, a slow breathing glow. */
+.water{position:fixed;inset:0;overflow:hidden;pointer-events:none;z-index:0}
+.water:before{
+  content:"";position:absolute;inset:-24% -12%;
+  background:radial-gradient(42% 48% at 50% 0%,rgba(168,240,225,.2),transparent 72%);
+  filter:blur(12px);animation:water-breathe 11s ease-in-out infinite alternate;
+}
+.light{
+  position:absolute;top:-32%;width:32vw;height:140vh;filter:blur(26px);opacity:.75;
+  background:linear-gradient(180deg,rgba(178,245,230,.17),rgba(120,210,205,.04) 55%,transparent 78%);
+  animation:shaft 18s ease-in-out infinite alternate;
+}
+.light-a{left:9%;transform:rotate(11deg)}
+.light-b{right:7%;transform:rotate(-9deg);opacity:.5;animation-duration:23s;animation-delay:-8s}
+.bubbles span{
+  position:absolute;bottom:-10vh;border-radius:50%;opacity:0;
+  background:radial-gradient(circle at 32% 28%,rgba(255,255,255,.7),rgba(190,242,236,.1) 62%,rgba(190,242,236,.02));
+  border:1px solid rgba(214,252,246,.22);
+  animation:rise linear infinite;
+}
+@keyframes water-breathe{from{opacity:.55;transform:scale(.96)}to{opacity:1;transform:scale(1.05)}}
+@keyframes shaft{from{transform:translateX(-4vw) rotate(9deg)}to{transform:translateX(5vw) rotate(14deg)}}
+@keyframes rise{
+  0%{transform:translate3d(0,0,0) scale(.75);opacity:0}
+  7%{opacity:.55}
+  70%{opacity:.4}
+  100%{transform:translate3d(var(--sway,20px),-118vh,0) scale(1.12);opacity:0}
+}
+
+/* Page chrome stays out of the way. */
+.tank-back,.tank-full{
+  position:fixed;top:calc(14px + env(safe-area-inset-top));z-index:20;
+  display:inline-flex;align-items:center;justify-content:center;gap:7px;height:40px;
+  border:1px solid var(--tank-line);border-radius:999px;background:var(--tank-glass);
+  color:#dff7f2;text-decoration:none;font-size:12px;letter-spacing:.02em;
+  backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);
+  box-shadow:0 8px 26px rgba(0,0,0,.2);transition:background .18s,border-color .18s,opacity .18s;
+}
+.tank-back{left:14px;padding:0 15px}
+.tank-full{right:14px;width:40px;padding:0;border-radius:50%}
+.tank-back:hover,.tank-full:hover{background:rgba(16,62,70,.72);border-color:rgba(220,255,248,.36)}
+.tank-back:focus-visible,.tank-full:focus-visible,.tank-chat input:focus-visible,.tank-chat button:focus-visible{
+  outline:2px solid #9bead9;outline-offset:3px;
+}
+
+/* The fish: two video layers crossfade so actions never cut hard. */
+.tank{position:fixed;inset:0;z-index:2;display:grid;place-items:center;padding:78px 0 104px}
+.fish-stage{
+  position:relative;display:flex;align-items:center;justify-content:center;width:100%;height:100%;
+  cursor:pointer;-webkit-tap-highlight-color:transparent;touch-action:manipulation;
+}
+.fish-anchor{
+  position:absolute;left:50%;top:50%;width:max-content;transform:translate(-50%,-50%);
+  pointer-events:none;
+}
+/* Click squash is applied here so it does not fight the floaty animation. */
+.fish-squash{transform-origin:bottom center;will-change:transform}
+.fish-float{
+  position:relative;width:min(190vh,3200px);width:min(190dvh,3200px);min-width:720px;aspect-ratio:16/9;
+  animation:floaty 7.5s ease-in-out infinite;
+  filter:drop-shadow(0 34px 60px rgba(0,0,0,.38)) drop-shadow(0 0 46px rgba(120,225,205,.08));
+}
+.fish-layer{
+  position:absolute;inset:0;width:100%;height:100%;object-fit:contain;
+  opacity:0;transition:opacity .18s ease;pointer-events:none;
+}
+.fish-layer.on{opacity:1}
+@keyframes floaty{
+  0%,100%{transform:translateY(-9px) rotate(-.45deg)}
+  50%{transform:translateY(11px) rotate(.45deg)}
+}
+.tank-hint{
+  position:absolute;left:50%;bottom:calc(3vh + env(safe-area-inset-bottom));transform:translateX(-50%);
+  margin:0;font-size:12px;letter-spacing:.08em;color:rgba(200,236,231,.58);white-space:nowrap;
+  pointer-events:none;transition:opacity .6s,visibility .6s;
+}
+.tank-hint.gone{opacity:0;visibility:hidden}
+
+/* The fish speaks in a soft paper bubble above the tank. */
+.bubble{
+  --bubble-max:38dvh;
+  position:fixed;left:50%;top:calc(72px + env(safe-area-inset-top));z-index:24;
+  max-width:min(680px,calc(100vw - 32px));border-radius:18px;background:rgba(248,255,253,.95);
+  color:#11383d;font-size:14px;line-height:1.85;
+  box-shadow:0 18px 55px rgba(0,0,0,.3);
+  opacity:0;pointer-events:none;transform:translate(-50%,-8px) scale(.97);
+  transition:opacity .22s ease,transform .22s ease;
+}
+.bubble.show{opacity:1;pointer-events:auto;transform:translate(-50%,0) scale(1)}
+.bubble-text{
+  max-height:min(var(--bubble-max),360px);overflow:auto;
+  padding:15px 20px;border-radius:18px;
+  white-space:pre-wrap;overflow-wrap:anywhere;
+}
+.bubble:after{
+  content:"";position:absolute;left:50%;bottom:-7px;width:15px;height:15px;
+  background:#f8fffd;border-radius:3px;transform:translateX(-50%) rotate(45deg);
+}
+
+/* One input, always within thumb reach. */
+.tank-chat{
+  position:fixed;left:50%;bottom:calc(16px + env(safe-area-inset-bottom));z-index:25;
+  display:flex;align-items:center;gap:8px;width:min(680px,calc(100vw - 24px));
+  padding:7px 7px 7px 19px;border:1px solid var(--tank-line);border-radius:999px;
+  background:rgba(3,23,30,.64);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);
+  box-shadow:0 18px 50px rgba(0,0,0,.34);transform:translateX(-50%);
+}
+.tank-chat input{
+  flex:1;min-width:0;border:0;background:transparent;color:var(--tank-ink);
+  padding:10px 0;font-size:15px;line-height:1.5;outline:none;
+}
+.tank-chat input::placeholder{color:rgba(193,229,225,.52)}
+.tank-chat button{
+  flex-shrink:0;height:42px;padding:0 21px;border:0;border-radius:999px;
+  background:linear-gradient(135deg,#8be6d3,#46b7a5);color:#053331;font-size:13px;font-weight:650;
+  letter-spacing:.03em;box-shadow:0 6px 18px rgba(75,200,180,.25);
+  transition:transform .15s,opacity .15s,box-shadow .15s;
+}
+.tank-chat button:not(:disabled):hover{transform:translateY(-1px);box-shadow:0 9px 24px rgba(75,200,180,.32)}
+.tank-chat button:disabled{opacity:.42;cursor:default;box-shadow:none}
+.tank-chat button[aria-busy="true"]{opacity:.75}
+
+@media(max-width:760px){
+  .tank-back{width:42px;height:42px;padding:0}
+  .tank-back span{display:none}
+  .tank-full{width:42px;height:42px}
+  .water .light{width:52vw}
+  .tank{padding:68px 0 92px}
+  .tank-hint{bottom:calc(2vh + env(safe-area-inset-bottom));font-size:11px}
+  .bubble{--bubble-max:34dvh;top:calc(66px + env(safe-area-inset-top));font-size:14px}
+  .bubble-text{padding:14px 17px}
+  .tank-chat{width:calc(100vw - 20px);padding-left:16px}
+  .tank-chat input{font-size:16px}
+  .tank-chat button{height:44px;padding:0 19px}
+}
+@media(orientation:portrait){
+  .fish-float{width:clamp(900px,240vw,2600px)}
+}
+@media(max-height:560px){
+  .tank{padding:64px 0 82px}
+  .tank-hint{display:none}
+  .bubble{--bubble-max:30dvh;top:calc(60px + env(safe-area-inset-top))}
+}
+@media(prefers-reduced-motion:reduce){
+  *,*:before,*:after{animation:none!important;transition:none!important}
+  .fish-float{transform:none}
+  .bubble{transform:translate(-50%,0)}
+}

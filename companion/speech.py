@@ -24,17 +24,18 @@ from core.reasoning import ContextReasoner
 def rank_topics(facts, now, spoken=None):
     """What is worth interrupting for, most important first.
 
-    0 = a deadline within 24h, 1 = within 72h, 2 = a fresh query result.
+    0 = a deadline within 24h, 1 = a deadline or reminder time within 24h,
+    2 = one within 72h or a fresh query result.
     Anything said about the same key today is skipped.
     """
     spoken = spoken or {}
     today = now.date().isoformat()
     topics = []
     for item in facts.get('items') or []:
-        if item.get('status') != 'open' or not item.get('deadline'):
+        if item.get('status') != 'open':
             continue
         try:
-            due = dt.datetime.fromisoformat(item['deadline'])
+            due = dt.datetime.fromisoformat(item.get('deadline') or item.get('notify_at') or '')
             hours = (due - now).total_seconds() / 3600
         except (TypeError, ValueError):
             continue
@@ -43,8 +44,15 @@ def rank_topics(facts, now, spoken=None):
         key = 'item:' + str(item.get('item_id'))
         if spoken.get(key) == today:
             continue
-        topics.append({'key': key, 'priority': 0 if hours <= 24 else 1, 'due': due,
-                       'text': '%s（截止 %s）' % (item.get('title', ''), due.strftime('%m-%d %H:%M'))})
+        if item.get('deadline'):
+            priority = 0 if hours <= 24 else 1
+            label = '截止'
+        else:
+            priority = 1 if hours <= 24 else 2
+            label = '提醒'
+        topics.append({'key': key, 'priority': priority, 'due': due,
+                       'text': '%s（%s %s）' % (item.get('title', ''), label,
+                                                due.strftime('%m-%d %H:%M'))})
     tasks = {str(task.get('id')): task for task in facts.get('tasks') or []}
     for run in facts.get('runs') or []:
         task = tasks.get(str(run.get('task_id')))

@@ -76,4 +76,12 @@ class PetClient:
  def status(self,state=None,task=None):
   return self.call('/dsh-pet-7340/work-status',{'state':state,'task':task},timeout=5) if state else self.call('/dsh-pet-7340/work-status',method='DELETE',timeout=5)
  def history(self):return self.call('/dsh-pet-7340/chat?pet=main&rounds=100')
- def chat(self,text):return self.call('/dsh-pet-7340/chat?pet=main&surface=any',{'text':text},timeout=110)
+ def chat(self,text):
+  # An explicit chat must work even after an older tank page left display=none.
+  # Enable the web surface before submitting; never retry an uncertain POST.
+  with LOCK:
+   config=self.call('/dsh-pet-7340/config')
+   pet=next((p for p in config.get('main',{}).get('pets',[]) if p.get('id')=='main'),None)
+   if pet and pet.get('display')=='none':
+    self.call('/dsh-pet-7340/pet-display',{'id':'main','display':'web'})
+  return self.call('/dsh-pet-7340/chat?pet=main&surface=any',{'text':text},timeout=110)

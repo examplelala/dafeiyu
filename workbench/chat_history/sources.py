@@ -42,9 +42,8 @@ def discover(base):
     homes = []
     if os.name == 'nt':
         homes.append((Path.home(), 'windows'))
-        distro = os.environ.get('REMINDER_WSL_DISTRO', 'Ubuntu')
-        user = os.environ.get('REMINDER_WSL_USER', 'karl')
-        homes.append((Path(os.environ.get('HISTORY_WSL_HOME', rf'\\wsl.localhost\{distro}\home\{user}')), 'wsl'))
+        from core import wsl
+        homes.append((wsl.home('HISTORY_WSL_HOME'), 'wsl'))
     else:
         environment = 'wsl' if 'microsoft' in os.uname().release.lower() or os.environ.get('WSL_DISTRO_NAME') else 'local'
         homes.append((Path.home(), environment))

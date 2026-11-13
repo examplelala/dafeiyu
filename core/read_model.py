@@ -24,7 +24,7 @@ def snapshot(path):
         def rows(sql):
             return [dict(row) for row in db.execute(sql)]
         return {
-            'items': rows("SELECT item_id,title,status,deadline,progress_note FROM items WHERE status IN ('open','deferred') ORDER BY updated_at DESC LIMIT 25"),
+            'items': rows("SELECT item_id,title,status,deadline,notify_at,progress_note FROM items WHERE status IN ('open','deferred') ORDER BY updated_at DESC LIMIT 25"),
             'tasks': rows("SELECT id,title,action,status,execute_at,error FROM work_tasks ORDER BY created_at DESC LIMIT 15"),
             'runs': rows("SELECT id,task_id,status,started_at,finished_at,error,result FROM work_runs ORDER BY started_at DESC LIMIT 10"),
             'auto': rows("SELECT id,title,status,rounds,max_rounds,error,last_result FROM auto_tasks ORDER BY updated_at DESC LIMIT 10"),

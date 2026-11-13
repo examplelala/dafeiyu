@@ -70,8 +70,8 @@ def _load(project):
         return _fetch(project)
     path = PureWindowsPath(__file__)
     script = '/mnt/'+path.drive[0].lower()+'/'+('/'.join(path.parts[1:]))
-    result = subprocess.run(['wsl.exe','-d',os.environ.get('REMINDER_WSL_DISTRO','Ubuntu'),
-        '-u',os.environ.get('REMINDER_WSL_USER','karl'),'--exec','python3',script,project],
+    from core import wsl  # Lazy: this file also runs as a bare script inside WSL.
+    result = subprocess.run(wsl.command(['python3',script,project]),
         capture_output=True,text=True,encoding='utf-8',errors='replace',timeout=35,
         creationflags=subprocess.CREATE_NO_WINDOW)
     if result.returncode:

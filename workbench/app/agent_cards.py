@@ -34,7 +34,7 @@ def _inline(elements):
         if not isinstance(el, dict):
             continue
         tag = el.get('tag')
-        prop = el.get('property') or {}
+        prop = el.get('property') or el
         if tag == 'br':
             parts.append('\n')
         elif tag == 'code_span':
@@ -51,7 +51,7 @@ def _inline(elements):
                     text = '~~' + text + '~~'
             parts.append(text)
         elif tag == 'markdown':
-            parts.append(_mixed(prop.get('elements')))
+            parts.append(str(prop['content']) if 'content' in prop else _mixed(prop.get('elements')))
     return ''.join(parts)
 
 
@@ -110,8 +110,10 @@ def _code_block(prop):
 
 def _element(el):
     tag = el.get('tag')
-    prop = el.get('property') or {}
+    prop = el.get('property') or el
     if tag in ('markdown', 'markdown_v1'):
+        if isinstance(prop.get('content'), str):
+            return prop['content']
         return _mixed(prop.get('elements'))
     if tag == 'heading':
         text = _inline(prop.get('elements'))
@@ -135,12 +137,12 @@ def _element(el):
         return '---'
     if tag == 'div':
         text = prop.get('text')
-        content = (text or {}).get('property', {}).get('content') if isinstance(text, dict) else ''
+        content = ((text.get('property') or text).get('content')) if isinstance(text, dict) else ''
         return '*' + _esc(content) + '*' if str(content).strip() else ''
     if tag == 'column_set':
         return _blocks(prop.get('columns') or prop.get('elements'))
     if tag in ('column', 'action', 'note', 'collapsible_panel'):
-        return _blocks(prop.get('elements'))
+        return _mixed(prop.get('elements') or prop.get('actions'))
     return ''
 
 
@@ -172,10 +174,10 @@ def _collect_buttons(elements, out):
     for el in elements or []:
         if not isinstance(el, dict):
             continue
-        prop = el.get('property') or {}
+        prop = el.get('property') or el
         if el.get('tag') == 'button':
             text = prop.get('text') or {}
-            label = str((text.get('property') or {}).get('content') or '').strip() if isinstance(text, dict) else ''
+            label = str((text.get('property') or text).get('content') or '').strip() if isinstance(text, dict) else ''
             if label:
                 clean = re.sub(r'\s*[（(][^（）()]*[)）]\s*$', '', label).strip()
                 out.append({'label': clean or label, 'raw': label,
@@ -201,19 +203,21 @@ def normalize_card(content):
             raw = json.loads(raw)
         except ValueError:
             return None
+    if raw is None and any(k in outer for k in ('schema', 'elements', 'header', 'body')):
+        raw = outer
     if not isinstance(raw, dict):
         return None
     header = raw.get('header') or raw.get('card_header') or {}
-    hprop = header.get('property') or {} if isinstance(header, dict) else {}
+    hprop = (header.get('property') or header) if isinstance(header, dict) else {}
     title_el = hprop.get('title') or {}
-    title = str((title_el.get('property') or {}).get('content') or '') if isinstance(title_el, dict) else ''
+    title = str((title_el.get('property') or title_el).get('content') or '') if isinstance(title_el, dict) else ''
     body = raw.get('body')
     if isinstance(body, dict):
         elements = (body.get('property') or {}).get('elements') or body.get('elements')
     elif isinstance(body, list):
         elements = body
     else:
-        elements = []
+        elements = raw.get('elements') or []
     buttons = []
     _collect_buttons(elements, buttons)
     return {'title': title, 'color': str(hprop.get('template') or ''),
@@ -235,7 +239,17 @@ def normalize_message(item):
     if not isinstance(item, dict):
         return None
     sender = item.get('sender') or {}
+    try:
+        created_ms = int(item.get('create_time') or 0)
+    except (ValueError, TypeError):
+        created_ms = 0
+    try:
+        updated_ms = int(item.get('update_time') or 0) or created_ms
+    except (ValueError, TypeError):
+        updated_ms = created_ms
     row = {'id': str(item.get('message_id') or ''),
+           'created_ms': created_ms,
+           'updated_ms': updated_ms,
            'time': _fmt_time(item.get('create_time')),
            'update_time': _fmt_time(item.get('update_time')),
            'sender': 'user' if sender.get('sender_type') == 'user' else 'bot',
@@ -248,6 +262,16 @@ def normalize_message(item):
             row['text'] = str(json.loads(content).get('text') or '')
         except (TypeError, ValueError):
             row['text'] = str(content)
+    elif msg_type == 'post':
+        row['type'] = 'card'
+        try:
+            post = json.loads(content)
+            post = post if 'content' in post else next(iter(post.values()), {})
+            lines = [''.join(str(el.get('text') or el.get('content') or '') for el in line if isinstance(el, dict)) for line in post.get('content', [])]
+            row['card'] = {'title': str(post.get('title') or ''), 'markdown': '\n'.join(lines), 'buttons': []}
+        except (TypeError, ValueError, AttributeError):
+            row['type'] = 'unsupported'
+            row['text'] = '该消息请在飞书中查看'
     elif msg_type == 'interactive':
         row['type'] = 'card'
         row['card'] = normalize_card(content)

@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import argparse
 import gzip
+import hashlib
+import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -15,6 +17,7 @@ import webbrowser
 
 from store import BASE, Store
 from app import routes
+from app.agent_events import AgentEvents
 from reminder_core import capabilities as caps
 from reminder_core.repository import TaskRepository
 from reminder_core.task_service import TaskService
@@ -29,6 +32,11 @@ from core.infrastructure.pump import MessagePump
 
 
 from app.pages import LOGIN_PAGE
+
+
+def session_token(password):
+    """Stable session token derived from the access password (survives restarts)."""
+    return hmac.new(password.encode(), b'reminder-session-v1', hashlib.sha256).hexdigest()
 
 
 class Console(ThreadingHTTPServer):
@@ -47,12 +55,18 @@ class Console(ThreadingHTTPServer):
             launch_auto=lambda manager, identity: routes.kick_auto(manager, identity),
             launch_sync=lambda store: routes.kick_progress_sync(store),
             can_execute=lambda: os.name == 'nt' or bool(os.environ.get('REMINDER_ALLOW_LINUX_RUN')))
-        self.token = secrets.token_urlsafe(32)
+        # The page capability follows the same password lifetime as the login.
+        # Keeping it stable avoids rejecting an open page after a service restart.
+        self.token = (hmac.new(remote_password.encode(), b'reminder-page-v1', hashlib.sha256).hexdigest()
+                      if remote_password else secrets.token_urlsafe(32))
         self.remote_password = remote_password
         self.allow_local = allow_local
         self.public_access = PublicAccess(self.store.path.parent)
         self.public_hosts = self.public_access.hosts | {h.strip().lower() for h in os.environ.get('REMINDER_PUBLIC_HOSTS', '').split(',') if h.strip()}
-        self.session = secrets.token_urlsafe(32)
+        # 会话令牌由口令派生：服务重启后浏览器仍保持登录，改口令即全部失效。
+        self.password_path = BASE / 'remote-access.key'
+        self.password_lock = threading.Lock()
+        self.session = session_token(remote_password) if remote_password else secrets.token_urlsafe(32)
         self.runtime = None
         self.runtime_lock = threading.Lock()
         self.tunnel = TunnelManager(self.server_port, BASE, self.tunnel_changed)
@@ -61,6 +75,21 @@ class Console(ThreadingHTTPServer):
         self._fish = None
         self._fish_lock = threading.Lock()
         self.message_pump = None
+        self._agent_events = None
+        self._agent_events_lock = threading.Lock()
+
+    def set_password(self, password):
+        with self.password_lock:
+            temporary = self.password_path.with_name(self.password_path.name + '.tmp')
+            temporary.write_text(password, encoding='utf-8')
+            try:
+                temporary.chmod(0o600)
+            except OSError:
+                pass
+            os.replace(temporary, self.password_path)
+            self.remote_password = password
+            self.session = session_token(password)
+            self.token = hmac.new(password.encode(), b'reminder-page-v1', hashlib.sha256).hexdigest()
 
     def start_dispatch(self):
         if self.message_pump is None:
@@ -74,6 +103,13 @@ class Console(ThreadingHTTPServer):
                 self._fish.bind_application(self.application)
             return self._fish
 
+    def agent_events(self):
+        with self._agent_events_lock:
+            if self._agent_events is None:
+                root = self.store.path.parent / 'worker-state'
+                self._agent_events = AgentEvents(root / 'agent-events', root / 'agent-events.sqlite3').start()
+            return self._agent_events
+
     def tunnel_changed(self, state):
         with self.runtime_lock:
             if self.runtime is not None:
@@ -81,6 +117,8 @@ class Console(ThreadingHTTPServer):
                 (BASE / 'console-runtime.json').write_text(json.dumps(self.runtime, ensure_ascii=False), encoding='utf-8')
 
     def server_close(self):
+        if self._agent_events is not None:
+            self._agent_events.close()
         self.public_access.close()
         self.application.close()
         if self.message_pump is not None:
@@ -166,14 +204,18 @@ class Handler(BaseHTTPRequestHandler):
             return False
         return secrets.compare_digest(value, self.server.session)
 
+    def session_cookie(self):
+        hostname = self.headers.get("Host", "").split(':')[0].lower()
+        secure = "; Secure" if hostname.endswith(".trycloudflare.com") or hostname in self.server.public_hosts else ""
+        return ("reminder_session=" + self.server.session
+                + "; Max-Age=2592000; HttpOnly; SameSite=Strict; Path=/" + secure)
+
     def redirect(self, location, session=False):
         self.send_response(303)
         self.send_header("Location", location)
         self.send_header("Cache-Control", "no-store")
         if session:
-            hostname = self.headers.get("Host", "").split(':')[0].lower()
-            secure = "; Secure" if hostname.endswith(".trycloudflare.com") or hostname in self.server.public_hosts else ""
-            self.send_header("Set-Cookie", "reminder_session=" + self.server.session + "; HttpOnly; SameSite=Strict; Path=/" + secure)
+            self.send_header("Set-Cookie", self.session_cookie())
         self.send_header("Content-Length", "0")
         self.end_headers()
 
@@ -224,7 +266,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self.authenticated():
             return self.reply(401, {"error": "请先登录"})
         if not secrets.compare_digest(self.headers.get("X-Reminder-Token", ""), self.server.token):
-            return self.reply(403, {"error": "请从本机管理页操作"})
+            return self.reply(403, {"error": "页面操作凭证已过期，请刷新网页后重试", "code": "page_token_expired"})
         try:
             size = int(self.headers.get("Content-Length", "0"))
             max_size = 262144 if self.path == "/api/auto/create" else 65536 if self.path == "/api/fish/memory" else 16384

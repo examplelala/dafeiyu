@@ -21,6 +21,13 @@ import re
 import shlex
 import subprocess
 import sys
+from pathlib import Path
+
+# Run standalone as a subprocess too, so make the repo root (for core.wsl) importable.
+_ROOT = str(Path(__file__).resolve().parent.parent)
+if _ROOT not in sys.path:
+    sys.path.append(_ROOT)
+from core import wsl as _wsl
 
 SPREADSHEET = "TXPwswZcJhJEqKt5BzYcoNDXnfd"
 SHEET = "TfarJO"
@@ -31,8 +38,7 @@ ACTIVE = {"待补充", "面试中", "资料评审中", "已投递"}
 
 
 def wsl(cmd, timeout=180, input_text=None):
-    command = (["wsl.exe", "-d", "Ubuntu", "-u", "karl", "--exec", "bash", "-lc", cmd]
-               if os.name == "nt" else ["bash", "-lc", cmd])
+    command = _wsl.shell(cmd)
     return subprocess.run(
         command,
         input=input_text,

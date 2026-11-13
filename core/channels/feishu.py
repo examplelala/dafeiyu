@@ -14,6 +14,7 @@ import subprocess
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
+from core import wsl
 from core.contracts import Receipt
 from .base import SendError
 
@@ -50,9 +51,8 @@ def load_config(path=None):
 
 def cli_command(profile, args):
     command = ["lark-cli", "--profile", profile, *args]
-    if os.name == "nt":
-        return ["wsl.exe", "-d", "Ubuntu", "-u", "karl", "--exec", "bash", "-lc",
-                "exec " + shlex.join(command)]
+    if wsl.on_windows():
+        return wsl.shell("exec " + shlex.join(command))
     return command
 
 

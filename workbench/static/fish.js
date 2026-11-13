@@ -8,7 +8,7 @@ const draftKey='dafeiyu:chat-draft';
 try{$('#fish-message').value=(sessionStorage.getItem(draftKey)||'').slice(0,2000);}catch{}
 function updateComposer(){
   const input=$('#fish-message'),button=$('#fish-send'),counter=$('#fish-character-count');
-  input.style.height='auto';input.style.height=Math.min(180,Math.max(56,input.scrollHeight))+'px';
+  input.style.height='auto';input.style.height=Math.min(180,Math.max(parseFloat(getComputedStyle(input).minHeight)||56,input.scrollHeight))+'px';
   button.disabled=busy||!input.value.trim();button.textContent=busy?'思考中…':'发送 ↗';button.setAttribute('aria-busy',String(busy));
   counter.hidden=input.value.length<1600;counter.textContent=input.value.length+' / 2000';
   try{if(input.value)sessionStorage.setItem(draftKey,input.value);else sessionStorage.removeItem(draftKey);}catch{}
@@ -22,6 +22,7 @@ const touchInput=matchMedia('(pointer:coarse)'),compactInput=matchMedia('(max-wi
 const touchComposer=()=>touchInput.matches||(navigator.maxTouchPoints>0&&compactInput.matches);
 function updateHint(){$('#fish-send-hint').textContent=touchComposer()?'回车换行 · 点击发送':'Enter 发送 · Shift + Enter 换行';}
 updateHint();touchInput.addEventListener('change',updateHint);compactInput.addEventListener('change',updateHint);updateComposer();
+let composerWidth=0;new ResizeObserver(()=>{const w=$('#fish-message').clientWidth;if(!w||w===composerWidth)return;composerWidth=w;updateComposer();}).observe($('#fish-message'));
 async function api(path,body){
   const r=await fetch('/api/fish/'+path,{method:body===undefined?'GET':'POST',headers:{'X-Reminder-Token':token,'Content-Type':'application/json'},...(body!==undefined?{body:JSON.stringify(body)}:{})});
   let data;try{data=await r.json();}catch{throw Error('服务暂时不可用，请稍后重试。');}if(!r.ok||data.ok===false)throw Error(typeof data.error==='string'?data.error:data.message||'小鱼暂时没能完成这一步');return data;

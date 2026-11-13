@@ -17,6 +17,7 @@ Object.assign(paths, {
   'list-play':'M4 5h16M4 12h7M4 19h7m4-10 6 4-6 4Z',
   terminal:'M4 4h16v16H4Zm3 4 4 4-4 4m6 0h4',
   message:'M21 11a8 8 0 0 1-8 8H7l-4 3V11a8 8 0 0 1 8-8h2a8 8 0 0 1 8 8ZM7 9h10M7 13h7',
+  fish:'M3 12c3.5-4.5 8.5-6 13-3.5L21 5v14l-5-3.5C11.5 18 6.5 16.5 3 12Zm6.5-1h.01',
   server:'M4 3h16v7H4ZM4 14h16v7H4ZM7 6.5h.01M7 17.5h.01M11 6.5h6M11 17.5h6',
   'clipboard-check':'M9 4H5v17h14V4h-4M9 2h6v5H9Zm-1 12 3 3 5-6',
 });
@@ -214,6 +215,9 @@ $('#settings-form').addEventListener('input',()=>{dirty=true;$('#settings-save-s
 $('#settings-form').addEventListener('change',updateModelPreview);
 $('#settings-form').addEventListener('invalid',event=>{const parent=event.target.closest('details');if(parent)parent.open=true;},true);
 $('#settings-form').addEventListener('submit',async event=>{event.preventDefault();if(saving)return;const values={};for(const field of event.target.elements){if(!field.name)continue;values[field.name]=field.type==='checkbox'?field.checked:field.type==='number'?Number(field.value):field.value.trim();}values.fallback_models=[$('#fallback-model-1').value,$('#fallback-model-2').value].filter(Boolean);saving=true;$('#save-settings').disabled=true;try{await api('/api/settings',values);const checkTimes=$('#check-times').value.trim();if(checkTimes)await api('/api/schedule',{id:'nightly-scan',times:checkTimes});dirty=false;$('#settings-save-state').textContent='设置已同步';notice('设置已保存，下一次模型调用生效。');await refresh();}catch(error){notice(error.message,true);}finally{saving=false;$('#save-settings').disabled=false;}});
+function randomAccessPassword(){const alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_',bytes=new Uint8Array(22);crypto.getRandomValues(bytes);return Array.from(bytes,byte=>alphabet[byte&63]).join('');}
+$('#access-password-random').addEventListener('click',()=>{const input=$('#access-password-input');input.value=randomAccessPassword();input.focus();input.select();$('#access-password-state').textContent='已生成，保存前请先复制或记下。';});
+$('#access-password-save').addEventListener('click',async()=>{const input=$('#access-password-input'),stateNode=$('#access-password-state'),value=input.value.trim();if(value.length<12){stateNode.textContent='新口令至少需要 12 个字符。';input.focus();return;}const button=$('#access-password-save');button.disabled=true;try{await api('/api/access/password',{password:value});stateNode.textContent='已更新：其他设备需重新登录，请把新口令存入密码管理器。';notice('访问口令已更新。');}catch(error){stateNode.textContent=error.message;}finally{button.disabled=false;}});
 window.addEventListener('beforeunload',event=>{if(dirty){event.preventDefault();event.returnValue='';}});
 function toggleRemote(open){$('#remote-panel').hidden=!open;$('#remote-toggle').setAttribute('aria-expanded',String(open));}
 function renderTunnel(){const t=state?.tunnel||{status:'disabled',url:null,error:''},active=['starting','running'].includes(t.status);const labels={disabled:'仅本地',starting:'正在开启',running:'公网已开启',stopping:'正在关闭',error:'连接异常'};$('#tunnel-status').textContent=labels[t.status]||'仅本地';$('#remote-label').textContent=t.status==='running'?'公网已开启':t.status==='starting'?'连接中':'仅本地';$('#tunnel-status').className='badge '+(t.status==='running'?'good':t.status==='error'?'bad':'');$('#tunnel-start').hidden=active||t.status==='stopping';$('#tunnel-stop').hidden=!active&&t.status!=='stopping';$('#tunnel-start').disabled=tunnelBusy;$('#tunnel-stop').disabled=tunnelBusy||t.status==='stopping';$('#tunnel-message').textContent={disabled:'需要在其他设备访问时，再开启临时链接。',starting:'正在获取公网链接，准备好后自动显示。',running:'复制链接，在其他设备输入访问口令登录。',stopping:'正在关闭公网连接…',error:t.error||'连接失败，可以重新开启。'}[t.status]||'';const url=t.status==='running'&&/^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/.test(t.url||'')?t.url:'';$('#tunnel-link-row').hidden=!url;$('#tunnel-url').value=url;if(url)$('#tunnel-open').href=url;else $('#tunnel-open').removeAttribute('href');}
@@ -339,3 +343,13 @@ document.addEventListener('submit',async event=>{
  const question_id=form.dataset.judgeAnswer;if(!judgeAnswerKeys.has(question_id))judgeAnswerKeys.set(question_id,crypto.randomUUID());button.disabled=true;
  try{const result=await api('/api/auto/answer',{task_id:form.dataset.taskId,question_id,text:form.elements.answer.value,request_key:judgeAnswerKeys.get(question_id)});notice(result.content?.[0]?.text||'回答已保存');await refresh();await autoDetail(form.dataset.taskId);}catch(error){notice(error.message,true);}finally{button.disabled=false;}
 });
+
+// Connection health: claude.exe, model gateway, WSL relay, WSL itself.
+async function loadLinkHealth(){const list=$('#link-health-list'),button=$('#link-health-refresh');if(!list)return;button.disabled=true;list.innerHTML='<li class="muted">正在检查…</li>';
+ try{const result=await api('/api/links');const marks={ok:'正常',warn:'注意',error:'异常'};
+  list.innerHTML=result.checks.map(c=>`<li class="link-health ${c.status}"><span class="link-health-dot" aria-hidden="true"></span><div><b>${escapeHTML(c.name)}</b><span class="link-health-state">${marks[c.status]||c.status}</span><p>${escapeHTML(c.detail)}</p>${c.status!=='ok'&&c.hint?`<small>${escapeHTML(c.hint)}</small>`:''}</div></li>`).join('');}
+ catch(error){list.innerHTML=`<li class="link-health error"><span class="link-health-dot" aria-hidden="true"></span><div><b>体检失败</b><p>${escapeHTML(error.message)}</p></div></li>`;}
+ finally{button.disabled=false;}}
+$('#link-health-refresh')?.addEventListener('click',loadLinkHealth);
+document.addEventListener('workbench:view',event=>{if(event.detail.view==='settings')loadLinkHealth();});
+if(currentView==='settings')loadLinkHealth();

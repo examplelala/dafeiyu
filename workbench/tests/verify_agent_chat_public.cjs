@@ -17,7 +17,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright-core');
   await page.locator('input[name=password]').fill(fs.readFileSync(path.join(base,'remote-access.key'),'utf8').trim());
   await Promise.all([page.waitForURL(origin+'/',{timeout:30000}),page.locator('form button').click()]);
   await page.waitForFunction(()=>document.querySelector('[data-agent-nav]')?.hidden===false);
-  assert.deepEqual(await page.locator('.sidebar-primary>.nav').allTextContents(),['聊天','事项','任务','记录','总览']);
+  assert.deepEqual(await page.locator('.sidebar-primary>.nav').allTextContents(),['聊天','鱼缸','事项','任务','记录','总览']);
   const status=await page.evaluate(async()=>{
    const paths=['/api/agents','/api/agents/bailong/state','/api/agents/daxiaojie/state',
     '/api/history/codex/sessions?limit=1','/api/history/claude/sessions?limit=1'];
@@ -58,6 +58,6 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright-core');
   assert.equal(managerResponse.status(),200);
   assert.deepEqual(errors,[]);
   console.log(JSON.stringify({domainLogin:true,unauthenticatedAgentsBlocked:true,agentAndHistoryApis:status,
-   remoteAgentMessagesLoaded:true,avatars,fivePrimaryEntries:true,groupedHistoryNavigation:true,threeComposersAligned:true,sendBoundary,managerLink:true,managerStatus:200,pageErrors:errors,messagesSent:0}));
+   remoteAgentMessagesLoaded:true,avatars,sixPrimaryEntries:true,groupedHistoryNavigation:true,threeComposersAligned:true,sendBoundary,managerLink:true,managerStatus:200,pageErrors:errors,messagesSent:0}));
  }finally{await browser.close();}
 })().catch(error=>{console.error(error.message);process.exitCode=1;});

@@ -72,6 +72,34 @@ class HistoryService:
     def close(self):
         self.stop.set()
 
+    def native_names(self, module, native_ids):
+        """Resolve only the requested native IDs using the existing read index.
+
+        A background refresh discovers newly generated titles; the request never
+        scans transcripts or invokes a model. Native titles beat prompt fallbacks.
+        """
+        self._validate(module, 1, 0)
+        identities = {digest(module + ':' + str(identity)): str(identity) for identity in native_ids if identity}
+        if not identities:
+            return {}
+        self.request_refresh()
+        names = {}
+        keys = list(identities)
+        with self.connect() as db:
+            for start in range(0, len(keys), 300):
+                batch = keys[start:start + 300]
+                placeholders = ','.join('?' for _ in batch)
+                records = db.execute('SELECT logical_id,metadata FROM history_files WHERE module=? AND logical_id IN (' + placeholders + ')',
+                                     [module, *batch])
+                for record in records:
+                    meta = json.loads(record['metadata'])
+                    identity = identities[record['logical_id']]
+                    source = 'title' if meta.get('title') else 'first_message'
+                    name = ' '.join(clean(meta.get('title') or meta.get('first_user') or '').split())[:180]
+                    if name and (identity not in names or source == 'title'):
+                        names[identity] = {'name': name, 'source': source}
+        return names
+
     def recent(self, module, hours=48, max_chars=14000, until=None):
         from .recent import recent
         return recent(self,module,hours,max_chars,until)
@@ -160,6 +188,8 @@ class HistoryService:
         meta['role'] = roles.get(meta['native_id']) or meta.get('role') or (
             '白龙' if 'cc-connect' in meta.get('origin', '') else 'Codex 客户端' if source.module == 'codex' else 'Claude')
         meta['project'] = project(meta.get('cwd', ''))
+        if source.kind == 'claude':
+            meta['claude_title_schema'] = 1
         return meta
 
     def _save_file(self, db, source, path, key, meta, signature, offset, head, inode):
@@ -180,6 +210,8 @@ class HistoryService:
         signature, inode = f'{stat.st_mtime_ns}:{stat.st_size}', str(stat.st_ino)
         with self.connect() as db, db, path.open('rb') as stream:
             old = db.execute('SELECT * FROM history_files WHERE id=?', (key,)).fetchone()
+            if old and source.kind == 'claude' and json.loads(old['metadata']).get('claude_title_schema') != 1:
+                old = None  # Rebuild old metadata once to recover previously ignored ai-title rows.
             if old and old['signature'] == signature and old['offset'] == stat.st_size:
                 meta = self._metadata(source, json.loads(old['metadata']), roles)
                 if meta['native_id'] in titles:

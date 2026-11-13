@@ -75,14 +75,37 @@ def claude_environment(use_default=False):
     return env
 
 
-def claude_executable():
+def desktop_claude_roots():
+    """Folders where the Claude desktop app keeps its bundled Claude Code."""
+    home = Path.home()
+    return [home / "AppData/Local/Claude-3p/claude-code", home / "AppData/Roaming/Claude/claude-code"]
+
+
+def desktop_claude_candidates(roots):
+    # Layout has been <version>/claude.exe and, since 2026-11, <version>/<hash>/claude.exe.
+    found = []
+    for root in roots:
+        for pattern in ("*/claude.exe", "*/*/claude.exe"):
+            found.extend(p for p in Path(root).glob(pattern) if p.is_file())
+    return sorted(found, key=lambda p: p.stat().st_mtime, reverse=True)
+
+
+def claude_executable(roots=None):
+    override = os.environ.get("CLAUDE_CODE_PATH", "").strip().strip('"')
+    if override:
+        if Path(override).is_file():
+            return override
+        raise RuntimeError("环境变量 CLAUDE_CODE_PATH 指向的文件不存在：" + override)
     cli = shutil.which("claude")
-    if not cli and os.name == "nt":
-        candidates = list((Path.home() / "AppData/Local/Claude-3p/claude-code").glob("*/claude.exe"))
-        cli = str(max(candidates, key=lambda p: p.stat().st_mtime)) if candidates else None
-    if not cli:
-        raise RuntimeError("未找到 Claude Code，请检查 PATH")
-    return cli
+    if cli:
+        return cli
+    roots = desktop_claude_roots() if roots is None and os.name == "nt" else (roots or [])
+    candidates = desktop_claude_candidates(roots)
+    if candidates:
+        return str(candidates[0])
+    searched = "、".join(str(r) for r in roots) or "（无）"
+    raise RuntimeError("未找到 Claude Code：PATH 里没有 claude，桌面版目录 " + searched +
+                       " 下也没有 claude.exe。可设置环境变量 CLAUDE_CODE_PATH 指向 claude.exe。")
 
 
 def invoke_model_once(prompt, schema, config, use_default=False):

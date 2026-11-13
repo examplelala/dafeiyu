@@ -8,9 +8,11 @@ import sys
 import tempfile
 import threading
 import unittest
+import urllib.parse
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from serve import Console
+from app.routes import PET_HD_ANIMATIONS
 
 
 class PageLoadingTests(unittest.TestCase):
@@ -52,6 +54,30 @@ class PageLoadingTests(unittest.TestCase):
         self.assertEqual(status, 304)
         self.assertEqual(body, b'')
         self.assertEqual(self.get('/api/state?view=overview')[1]['Cache-Control'], 'no-store')
+
+    def test_tank_page_and_pet_animations_are_served_from_the_local_runtime(self):
+        status, _, html = self.get('/tank')
+        self.assertEqual(status, 200)
+        self.assertIn(self.server.token.encode(), html)
+        self.assertIn(b'/tank.js', html)
+        self.assertIn(b'/tank.css', html)
+        self.assertEqual(self.get('/tank.css')[0], 200)
+        self.assertEqual(self.get('/tank.js')[0], 200)
+        name = urllib.parse.quote('待机呼吸休闲.webm')
+        status, headers, body = self.get('/pet-assets/' + name)
+        self.assertEqual(status, 200)
+        self.assertEqual(headers['Content-Type'], 'video/webm')
+        self.assertGreater(len(body), 1000)
+        self.assertEqual(self.get('/pet-assets/' + name, {'If-None-Match': headers['ETag']})[0], 304)
+        self.assertEqual(self.get('/pet-assets/..%2F..%2Fserve.py')[0], 404)
+        self.assertEqual(self.get('/pet-assets/missing.webm')[0], 404)
+        self.assertEqual(self.get('/pet-hd/..%2F..%2Fserve.py')[0], 404)
+        self.assertEqual(self.get('/pet-hd/missing.webm')[0], 404)
+        if (PET_HD_ANIMATIONS / '待机呼吸休闲.webm').is_file():
+            status, headers, body = self.get('/pet-hd/' + name)
+            self.assertEqual(status, 200)
+            self.assertEqual(headers['Content-Type'], 'video/webm')
+            self.assertGreater(len(body), 1000)
 
     def test_unversioned_assets_revalidate_instead_of_becoming_stale(self):
         status, headers, _ = self.get('/style.css')

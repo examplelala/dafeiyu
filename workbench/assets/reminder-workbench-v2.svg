@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="tile" x1="56" y1="24" x2="438" y2="490" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#deeeff"/><stop offset=".5" stop-color="#bfd8ff"/><stop offset="1" stop-color="#94b6f6"/>
+    </linearGradient>
+    <linearGradient id="paper" x1="142" y1="130" x2="350" y2="358" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#ffffff"/><stop offset="1" stop-color="#eef4ff"/>
+    </linearGradient>
+    <linearGradient id="navy" x1="132" y1="116" x2="370" y2="204" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#525eaa"/><stop offset="1" stop-color="#344075"/>
+    </linearGradient>
+    <linearGradient id="mint" x1="306" y1="292" x2="394" y2="408" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#94e5e2"/><stop offset="1" stop-color="#55bdca"/>
+    </linearGradient>
+    <filter id="shadow" x="-30%" y="-30%" width="170%" height="180%" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="10" stdDeviation="10" flood-color="#435591" flood-opacity=".2"/>
+    </filter>
+    <clipPath id="window"><rect x="108" y="119" width="296" height="266" rx="32"/></clipPath>
+  </defs>
+  <rect x="20" y="20" width="472" height="472" rx="106" fill="url(#tile)"/>
+  <rect x="23" y="23" width="466" height="466" rx="103" fill="none" stroke="#f1f7ff" stroke-opacity=".7" stroke-width="4"/>
+  <g filter="url(#shadow)">
+    <rect x="108" y="119" width="296" height="266" rx="32" fill="url(#paper)"/>
+    <g clip-path="url(#window)">
+      <path d="M108 119h296v72H108z" fill="url(#navy)"/>
+      <path d="M108 191h66v194h-66z" fill="#dce7fa"/>
+    </g>
+    <g fill="#e3edff"><circle cx="140" cy="155" r="6"/><circle cx="162" cy="155" r="6"/><circle cx="184" cy="155" r="6"/></g>
+    <rect x="128" y="221" width="25" height="25" rx="7" fill="#7389c6"/>
+    <path d="M132 269h17m-17 28h17m-17 28h17" fill="none" stroke="#b0c2e5" stroke-width="8" stroke-linecap="round"/>
+    <rect x="200" y="220" width="104" height="15" rx="7.5" fill="#536396"/>
+    <rect x="200" y="250" width="149" height="10" rx="5" fill="#d4dff4"/>
+    <rect x="200" y="273" width="120" height="10" rx="5" fill="#d4dff4"/>
+    <rect x="200" y="311" width="57" height="42" rx="11" fill="#e0e9fb"/>
+    <rect x="268" y="311" width="57" height="42" rx="11" fill="#e0e9fb"/>
+  </g>
+  <g filter="url(#shadow)">
+    <rect x="300" y="286" width="118" height="118" rx="39" fill="url(#mint)"/>
+    <rect x="302" y="288" width="114" height="114" rx="37" fill="none" stroke="#c8f6f4" stroke-opacity=".6" stroke-width="3"/>
+    <path d="m329 345 20 20 40-43" fill="none" stroke="#253b63" stroke-width="13" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+</svg>

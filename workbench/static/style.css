@@ -27,3 +27,18 @@ dialog{border:1px solid var(--line);padding:0;background:#fff;color:var(--ink)}d
 .overview-grid{align-items:start}.overview-rail{display:grid;gap:20px;min-width:0}.overview-rail>.automation-bar{margin:0;padding:22px;display:flex;flex-wrap:wrap;gap:13px}.overview-rail .automation-description{flex:1;display:block;min-width:170px}.overview-rail .automation-description b{display:block;color:var(--ink);font-size:13px;margin-bottom:7px}.overview-rail .automation-description>span{display:block;font-size:11px}.overview-rail .automation-description #scan-health{padding:0;margin:4px 0 0;font-size:10px}.overview-rail .automation-bar>.badge{display:inline-flex}.overview-rail .automation-symbol{width:32px;height:32px;align-self:flex-start;border-radius:10px;background:#f0f5f2}.overview-rail .automation-bar>.button{margin-left:45px}.progress-excerpt{white-space:normal;font-size:12px}.feature-caption{font-size:11px}.row-meta{font-size:11px}.auto-progress p{white-space:normal;min-height:89px}.next-step{padding:12px 14px;background:#f7f9f7;border-radius:10px;margin-top:15px}.next-step>span{font-size:10px;color:#8b9b90}.next-step p{font-size:11px;color:#718477;margin-top:5px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;line-height:1.8}
 @media(max-width:1190px){.feature-caption{font-size:10px}.feature-caption>span:not(#count-upcoming){float:none;display:block}}
 @media(max-width:520px){.feature-caption{font-size:9px}.overview-rail .automation-bar{padding:20px}.overview-rail .automation-description #scan-health{display:block}.row-meta{font-size:10px}}
+.access-password-block{margin-top:25px}
+
+/* Connection health panel (settings). */
+.link-health-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.link-health { display: flex; gap: 10px; align-items: flex-start; }
+.link-health > div { min-width: 0; flex: 1; }
+.link-health b { margin-right: 8px; }
+.link-health p { margin: 2px 0 0; color: var(--muted); overflow-wrap: anywhere; font-size: 13px; }
+.link-health small { display: block; margin-top: 2px; color: var(--ink); }
+.link-health-state { font-size: 12px; padding: 1px 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent-strong); }
+.link-health-dot { flex: none; width: 10px; height: 10px; margin-top: 6px; border-radius: 50%; background: #3f9a6b; }
+.link-health.warn .link-health-dot { background: #d39a2c; }
+.link-health.warn .link-health-state { background: #fbf1dc; color: #8a5a00; }
+.link-health.error .link-health-dot { background: #c9473f; }
+.link-health.error .link-health-state { background: #fbe4e2; color: #9b2c25; }

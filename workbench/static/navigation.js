@@ -41,6 +41,7 @@
       if(active)node.setAttribute('aria-current','page');else node.removeAttribute('aria-current');
     });
     document.querySelector('#history-source-label').hidden=!['codex','claude'].includes(view);
+    window.WorkbenchChatFocus?.sync(section==='chat');
     document.querySelector('#history-source').value=historyView;
     const tools=document.querySelector('#nav-tools');
     tools.classList.toggle('active',view==='settings');if(view==='settings')tools.open=true;
@@ -98,6 +99,41 @@
     if(event.key!==key)return;
     try{const saved=JSON.parse(event.newValue||'null');preferredWidth=Number.isFinite(saved?.width)?Math.max(minimum,Math.min(360,saved.width)):defaultWidth;collapsed=saved?.collapsed===true;apply();}catch{}
   });
+  // Full-screen chat: only the conversation plus the 小鱼/白龙/大小姐 switcher stay visible.
+  const focusKey='dafeiyu.chat-focus.v1', focusButton=document.querySelector('#chat-focus-toggle');
+  const focusSlot=document.querySelector('#chat-focus-slot'), slotHomes=new Map();
+  // In full-screen the chat header disappears; its controls ([data-focus-slot]) move into the top bar.
+  function fillSlot(on){
+    for(const [node,home] of slotHomes){if(home.parentNode)home.replaceWith(node);}
+    slotHomes.clear();
+    if(!on)return;
+    for(const node of document.querySelectorAll('.view:not([hidden]) [data-focus-slot]')){
+      const home=document.createComment('focus-slot');node.before(home);slotHomes.set(node,home);focusSlot.append(node);
+    }
+  }
+  let focusWanted=false, inChat=false;
+  try{focusWanted=localStorage.getItem(focusKey)==='1';}catch{}
+  function applyFocus(){
+    const on=focusWanted&&inChat;
+    const logs=[...document.querySelectorAll('.view:not([hidden]) .chat-messages')];
+    const pinned=logs.filter(log=>log.scrollHeight-log.scrollTop-log.clientHeight<48);
+    document.documentElement.classList.toggle('chat-focus',on);
+    document.documentElement.classList.toggle('chat-compact',inChat);fillSlot(inChat);
+    focusButton.hidden=!inChat;focusButton.setAttribute('aria-pressed',String(on));
+    focusButton.querySelector('[data-chat-focus-label]').textContent=on?'退出全屏':'全屏聊天';
+    requestAnimationFrame(()=>pinned.forEach(log=>{log.scrollTop=log.scrollHeight;}));
+  }
+  function setFocus(value){
+    focusWanted=value;try{localStorage.setItem(focusKey,value?'1':'0');}catch{}
+    applyFocus();
+  }
+  focusButton.addEventListener('click',()=>setFocus(!(focusWanted&&inChat)));
+  document.addEventListener('keydown',event=>{
+    if(event.key!=='Escape'||event.isComposing||!document.documentElement.classList.contains('chat-focus'))return;
+    if(document.querySelector('dialog[open]'))return;
+    setFocus(false);focusButton.focus({preventScroll:true});
+  });
+  window.WorkbenchChatFocus={sync:chat=>{inChat=chat;applyFocus();},set:setFocus,refresh:applyFocus};
   window.WorkbenchNavigation={mobile,dismiss,open,collapse,sync,toggle:()=>mobile.matches?(body.classList.contains('nav-open')?dismiss(true):open()):(collapsed?open():collapse())};
   apply();
 })();

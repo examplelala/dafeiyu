@@ -200,6 +200,7 @@ class TestHTTP(unittest.TestCase):
         self.assertEqual(self.request("POST", "/login", "password=wrong")[0], 401)
         code, headers, _ = self.request("POST", "/login", "password=test-password-123456")
         self.assertEqual(code, 303)
+        self.assertIn("Max-Age=2592000", headers["Set-Cookie"])
         cookie = headers["Set-Cookie"].split(";", 1)[0]
         auth = {"Cookie": cookie, "X-Reminder-Token": self.server.token}
         code, _, data = self.request("POST", "/api/settings", json.dumps({"daily_limit": 5}), auth)
@@ -212,6 +213,34 @@ class TestHTTP(unittest.TestCase):
         self.assertEqual(self.request("GET", "/manager.key", headers={"Cookie": cookie})[0], 404)
         self.assertEqual(self.request("POST", "/api/settings", "{}", {"Cookie": cookie})[0], 403)
         self.assertEqual(self.request("GET", "/api/state", headers={"Host": "untrusted.example", "Cookie": cookie})[0], 403)
+
+    def test_change_access_password_rotates_sessions(self):
+        self.server.password_path = Path(self.temp.name) / 'remote-access.key'
+        _, headers, _ = self.request('POST', '/login', 'password=test-password-123456')
+        old_cookie = headers['Set-Cookie'].split(';', 1)[0]
+        auth = {'Cookie': old_cookie, 'X-Reminder-Token': self.server.token}
+        self.assertEqual(self.request('POST', '/api/access/password',
+                                      json.dumps({'password': 'short'}), auth)[0], 400)
+        code, headers, _ = self.request('POST', '/api/access/password',
+                                        json.dumps({'password': 'new-password-123456'}), auth)
+        self.assertEqual(code, 200)
+        new_cookie = headers['Set-Cookie'].split(';', 1)[0]
+        self.assertNotEqual(new_cookie, old_cookie)
+        self.assertEqual((Path(self.temp.name) / 'remote-access.key').read_text(), 'new-password-123456')
+        self.assertEqual(self.request('GET', '/api/state', headers={'Cookie': old_cookie})[0], 401)
+        self.assertEqual(self.request('GET', '/api/state', headers={'Cookie': new_cookie})[0], 200)
+        self.assertEqual(self.request('POST', '/login', 'password=test-password-123456')[0], 401)
+        self.assertEqual(self.request('POST', '/login', 'password=new-password-123456')[0], 303)
+
+    def test_login_session_survives_restart_until_password_changes(self):
+        restarted = Console(("127.0.0.1", 0), Path(self.temp.name) / "restart.sqlite3", "test-password-123456")
+        self.addCleanup(restarted.server_close)
+        self.assertEqual(restarted.session, self.server.session)
+        self.assertEqual(restarted.token, self.server.token)
+        rotated = Console(("127.0.0.1", 0), Path(self.temp.name) / "rotated.sqlite3", "another-password-123456")
+        self.addCleanup(rotated.server_close)
+        self.assertNotEqual(rotated.session, self.server.session)
+        self.assertNotEqual(rotated.token, self.server.token)
 
     def test_delayed_task_create_idempotency_state_and_cancel(self):
         _, headers, _ = self.request("POST", "/login", "password=test-password-123456")
