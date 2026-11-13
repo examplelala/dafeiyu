@@ -320,3 +320,17 @@ html.chat-compact .workbench-page :is(#fish,.agent-view) .chat-composer :is(#fis
  html.chat-compact .workbench-page .agent-view .agent-aside .panel{border:0;border-radius:0}
 }
 @media(max-width:600px){html.chat-compact .workbench-page :is(#fish,.agent-view) :is(#fish-chat-form,.agent-composer){margin-bottom:10px}}
+
+/* 检查待办 settings live inside its task detail. */
+.workbench-page .scan-config{display:grid;gap:16px;margin-top:4px}
+.workbench-page .scan-config>label{display:grid;gap:6px;font-size:12px}
+.workbench-page .scan-config small{font-size:11px;color:var(--muted)}
+.workbench-page .scan-config-switch{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--accent-tint)}
+.workbench-page .scan-config-switch b{display:block;font-size:13px;font-weight:600}
+.workbench-page .scan-config-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.workbench-page .scan-config-foot .muted{font-size:12px}
+.workbench-page .scan-config .form-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+.workbench-page .scan-row .scan-summary{display:block;font-size:11px;color:var(--muted);margin-top:2px}
+.workbench-page .settings-pointer .settings-body{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+.workbench-page .settings-pointer .muted{margin:0;flex:1;min-width:220px}
+@media(max-width:600px){.workbench-page .scan-config .form-grid{grid-template-columns:1fr 1fr}}

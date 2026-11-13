@@ -12,6 +12,8 @@ import uuid
 
 from reminder_core.settings import BASE, TZ, DEFAULTS, now, parse_time, validate_settings
 
+SCAN_SCHEDULE = "nightly-scan"
+
 
 class Store:
     def __init__(self, path=None):
@@ -87,16 +89,43 @@ class Store:
         finally:
             db.close()
 
+    @staticmethod
+    def _scan_schedule(db):
+        # The 检查待办 schedule row owns the on/off switch; settings only mirror it.
+        try:
+            return db.execute("SELECT enabled,daily_hour,daily_times FROM task_schedules WHERE id=?",
+                              (SCAN_SCHEDULE,)).fetchone()
+        except sqlite3.OperationalError:
+            return None
+
     def settings(self):
         with self.connect() as db:
             saved = {r["key"]: json.loads(r["value"]) for r in db.execute("SELECT * FROM settings")}
-        return DEFAULTS | saved
+            schedule = self._scan_schedule(db)
+        result = DEFAULTS | saved
+        if schedule is not None:
+            result["enabled"] = bool(schedule["enabled"])
+        return result
 
     def save_settings(self, values):
         merged = self.settings() | values
         validate_settings(merged)
         with self.connect() as db:
+            schedule = self._scan_schedule(db)
+            if schedule is not None and "enabled" in values and bool(schedule["enabled"]) != values["enabled"]:
+                if values["enabled"]:
+                    from reminder_core.schedules import next_slot, parse_times
+                    try:
+                        times = parse_times(json.loads(schedule["daily_times"] or "[]"))
+                    except ValueError:
+                        times = ["%02d:00" % int(schedule["daily_hour"])]
+                    due = next_slot(dt.datetime.now(TZ), times).isoformat(timespec="seconds")
+                    db.execute("UPDATE task_schedules SET enabled=1,next_at=? WHERE id=?", (due, SCAN_SCHEDULE))
+                else:
+                    db.execute("UPDATE task_schedules SET enabled=0 WHERE id=?", (SCAN_SCHEDULE,))
             for key, value in merged.items():
+                if key == "enabled" and schedule is not None:
+                    continue
                 db.execute("INSERT INTO settings VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET "
                            "value=excluded.value, updated_at=excluded.updated_at",
                            (key, json.dumps(value, ensure_ascii=False), now()))

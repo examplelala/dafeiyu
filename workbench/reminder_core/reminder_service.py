@@ -133,7 +133,7 @@ def run(apply=False, trigger="manual", overrides=None, use_default=False):
     store.import_legacy(BASE)
     repository = TaskRepository(store)
     service = TaskService(repository)
-    task = service.create({"title": "开放事项检查", "action": "scan", "apply": apply,
+    task = service.create({"title": "检查待办", "action": "scan", "apply": apply,
                            "notify": False, "overrides": overrides or {}, "use_default": use_default},
                           origin=trigger, internal=True)
     Worker(repository, service).run_ready(limit=1, task_id=task["id"])

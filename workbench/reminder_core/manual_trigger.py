@@ -65,7 +65,7 @@ def trigger_definition(repository, definition_id, request_key, preview=False, st
         if preview and action != 'scan':
             raise ValueError('仅事项检查支持预览')
         if action == 'scan' and not repository.store.settings()['enabled']:
-            raise ValueError('提醒检查已暂停，请先在设置中启用')
+            raise ValueError('检查待办已停用，请先在定时任务里启用')
         for task in tasks:
             same = definition_owner(task, schedules) == definition_id
             if (same or action == task['action'] == 'scan') and (task['status'] in ('ready', 'running', 'retry') or (task['status']=='pending' and parse_time(task['execute_at'])<=stamp)):

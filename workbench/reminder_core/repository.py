@@ -79,6 +79,16 @@ class TaskRepository:
                 if not row["daily_times"]:
                     db.execute("UPDATE task_schedules SET daily_times=? WHERE id=?",
                                (json.dumps(["%02d:00" % int(row["daily_hour"])]), row["id"]))
+            # 检查待办 used to need two switches (settings.enabled AND the schedule). Fold the
+            # legacy setting into the schedule once, so the task row is the only switch.
+            scan = db.execute("SELECT enabled FROM task_schedules WHERE id='nightly-scan'").fetchone()
+            has_settings = db.execute("SELECT 1 FROM sqlite_master WHERE name='settings'").fetchone()
+            legacy = db.execute("SELECT value FROM settings WHERE key='enabled'").fetchone() if has_settings else None
+            if scan and legacy:
+                if json.loads(legacy["value"]) is False:
+                    db.execute("UPDATE task_schedules SET enabled=0 WHERE id='nightly-scan'")
+                db.execute("DELETE FROM settings WHERE key='enabled'")
+            db.execute("UPDATE task_schedules SET title='检查待办' WHERE id='nightly-scan' AND title='每日开放事项检查'")
             # Historical records are indexed without publishing historical feedback.
             db.execute('''INSERT OR IGNORE INTO runtime_runs
                 (id,backend,task_id,status,result,error,cost_usd,started_at,finished_at)
@@ -205,7 +215,7 @@ class TaskRepository:
         if due <= stamp:
             due += dt.timedelta(days=1)
         with self.store.connect() as db:
-            db.execute("INSERT OR IGNORE INTO task_schedules(id,title,action,params,next_at,daily_hour,daily_times) VALUES('nightly-scan','每日开放事项检查','scan','{\"apply\":true}',?,3,?)",
+            db.execute("INSERT OR IGNORE INTO task_schedules(id,title,action,params,next_at,daily_hour,daily_times) VALUES('nightly-scan','检查待办','scan','{\"apply\":true}',?,3,?)",
                        (due.isoformat(timespec="seconds"), json.dumps(["03:00"])))
 
     def schedule_times(self, row):
@@ -233,7 +243,7 @@ class TaskRepository:
             else:
                 db.execute("INSERT INTO task_schedules(id,title,action,params,next_at,daily_hour,daily_times,enabled) "
                            "VALUES(?,?,?,?,?,?,?,1)",
-                           (schedule_id, "每日开放事项检查", "scan", json.dumps({"apply": True}),
+                           (schedule_id, "检查待办", "scan", json.dumps({"apply": True}),
                             due.isoformat(timespec="seconds"), int(times[0][:2]), json.dumps(times)))
         return {"id": schedule_id, "times": times, "next_at": due.isoformat(timespec="seconds")}
 

@@ -317,6 +317,8 @@ def post(handler, path, body):
         if set(body) - {'id', 'times'} or not isinstance(body.get('id'), str):
             raise ValueError('请提供定时任务和检查时刻')
         return handler.reply(200, {'schedule': handler.server.application.update_schedule(body['id'], body['times'])})
+    if path == '/api/schedule/config':
+        return handler.reply(200, {'config': handler.server.application.configure_scan(body)})
     if path == "/api/settings":
         return handler.reply(200, {"settings": handler.server.application.save_settings(body)})
     if path == '/api/access/password':

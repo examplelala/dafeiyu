@@ -114,7 +114,7 @@ def describe_task(task, settings):
     if task['action'] == 'scan':
         apply = params.get('apply', True)
         return {
-            'display_title':'检查待办并安排近期提醒' if task.get('schedule_id')=='nightly-scan' else task['title'],
+            'display_title':'检查待办' if task.get('schedule_id')=='nightly-scan' else task['title'],
             'description':f"读取招聘记录、飞书任务和日历，以及最近 {config['lookback_hours']} 小时的对话，检查未来 {config['horizon_hours']} 小时内需要关注的事项。",
             'source_description':'秋招投递记录、飞书任务、飞书日历、Codex 与 Claude 对话，以及已有事项和提醒。',
             'effect_description':('结合已有记录去重，更新事项台账，为符合规则的事项安排飞书日历提醒；结果保存在执行记录中。' if apply else '保存分析结果供查看，不更新事项或创建提醒。'),

@@ -78,6 +78,22 @@ class Application:
     def save_settings(self, body):
         return self.store.save_settings(body)
 
+    SCAN_FIELDS = ('enabled', 'max_per_run', 'lookback_hours', 'horizon_hours')
+
+    def configure_scan(self, body):
+        """Save 检查待办's own settings: switch, check times and scope, in one request."""
+        from reminder_core.schedules import parse_times
+        from reminder_core.settings import validate_settings
+        if not isinstance(body, dict) or body.get('id') != 'nightly-scan' or set(body) - {'id', 'times', *self.SCAN_FIELDS}:
+            raise ValueError('检查待办配置包含未知字段')
+        values = {key: body[key] for key in self.SCAN_FIELDS if key in body}
+        validate_settings(self.store.settings() | values)
+        if 'times' in body:
+            parse_times(body['times'])
+            self.repository.update_schedule_times('nightly-scan', body['times'])
+        settings = self.store.save_settings(values)
+        return {key: settings[key] for key in self.SCAN_FIELDS}
+
     def create_agent(self, body, context=None):
         return self.agent_flow.create(body, context)
 
@@ -147,7 +163,7 @@ class Application:
     def scan(self, apply):
         if not self.can_execute():
             raise ValueError('自动执行依赖 Windows 模型网关，请在 Windows 中启动管理页')
-        task = self.tasks.create({'title':'手动开放事项检查','action':'scan','apply':apply,'notify':False}, origin='web', internal=True)
+        task = self.tasks.create({'title':'手动检查待办','action':'scan','apply':apply,'notify':False}, origin='web', internal=True)
         return {'started':True,'task_id':task['id'],'worker_pid':self.launch_work(self.repository),'mode':'APPLY' if apply else 'DRY_RUN'}
 
     def flush_notifications(self, limit=10):

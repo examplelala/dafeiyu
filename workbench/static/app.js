@@ -2,10 +2,10 @@
 const $ = selector => document.querySelector(selector);
 const token = $('meta[name=reminder-token]').content;
 let state = null, currentView = 'overview', dirty = false, saving = false, tunnelBusy = false;
-let taskFilter = 'all', workTab = 'tasks', workScope = 'all', toastTimer, lastConnectionError = '', taskRequestKey = null;
+let taskFilter = (()=>{try{const v=localStorage.getItem('dafeiyu.task-filter');return ['all','active','finished'].includes(v)?v:'active';}catch{return 'active';}})(), workTab = 'tasks', workScope = 'all', toastTimer, lastConnectionError = '', taskRequestKey = null;
 const cache = new WeakMap();
 const names = {codex:'Codex 聊天记录',claude:'Claude 聊天记录',fish:'小鱼',bailong:'白龙',daxiaojie:'大小姐',overview:'总览',work:'定时任务',auto:'AI 任务',activity:'执行记录',items:'事项',timeline:'时间线',runs:'事项检查记录',settings:'设置'};
-const descriptions = {codex:'查看官方 Codex、白龙与小鱼的历史对话。',claude:'查看 Windows、WSL 与大小姐的历史对话。',activity:'回看实际执行过程、结果、产物与通知状态。',fish:'桌面和工作台里的同一个伙伴。',bailong:'在网页上和白龙（Codex）对话，与飞书同源。',daxiaojie:'在网页上和大小姐对话，与飞书同源。',overview:'',work:'安排查询与通知，到点执行，随时查看结果。',auto:'给出目标，选择轮数，让下一步接着发生。',items:'跟进每一件事，完成后停止后续提醒。',timeline:'事项、提醒与系统任务在时间上的统一视图。',runs:'回看每日事项检查与手动检查的结果。',settings:'按照你的节奏，调整检查与通知规则。'};
+const descriptions = {codex:'查看官方 Codex、白龙与小鱼的历史对话。',claude:'查看 Windows、WSL 与大小姐的历史对话。',activity:'回看实际执行过程、结果、产物与通知状态。',fish:'桌面和工作台里的同一个伙伴。',bailong:'在网页上和白龙（Codex）对话，与飞书同源。',daxiaojie:'在网页上和大小姐对话，与飞书同源。',overview:'',work:'安排查询与通知，到点执行，随时查看结果。',auto:'给出目标，选择轮数，让下一步接着发生。',items:'跟进每一件事，完成后停止后续提醒。',timeline:'事项、提醒与系统任务在时间上的统一视图。',runs:'回看检查待办每一轮（定时与手动）的结果。',settings:'模型、预算与提醒规则；检查待办的设置在它自己的任务里。'};
 const statusNames = {open:'待处理',pending:'等待到期',ready:'已就绪',retry:'等待重试',unknown:'待核对',sending:'发送中',sent:'已发送',expired:'已过期',completed:'已完成',dismissed:'已取消',cancelled:'已取消',deferred:'已暂缓',suppressed:'已停止',scheduled:'已安排',legacy:'已安排',failed:'失败',uncertain:'待核对',creating:'待核对',running:'执行中',partial:'部分失败',interrupted:'已中断',paused:'已暂停',interrupted_send:'待核对'};
 const actionNames = {query:'信息查询',notify:'发送通知',scan:'例行检查'};
 const sourceNames = {tracker:'招聘记录',tasks:'飞书任务',calendar:'飞书日历',codex:'Codex 对话',claude:'Claude 对话'};
@@ -77,7 +77,7 @@ function renderOverview(){
   const upcoming=[...futureItems.map(x=>({kind:'item',id:x.item_id,title:x.title,time:x.deadline,label:'事项日期'})),...upcomingReminders.map(x=>({kind:'item',id:x.item_id,title:x.title,time:x.notify_at,label:'提醒'})),...(state.work_tasks||[]).filter(t=>['pending','ready','retry'].includes(t.status)).map(t=>({kind:'task',id:t.id,title:t.title,time:t.execute_at||t.requested_for,label:'定时任务'}))].sort((a,b)=>a.time.localeCompare(b.time)).slice(0,3);
   paint('#upcoming-list',upcoming.length?upcoming.map(x=>`<div class="clock-row"><span class="clock-time">${dateShort(x.time)}</span><div class="clock-content">${titleButton(x.kind,x.id,x.title)}<span>${x.label}</span></div><span class="countdown">${ReminderTime.relative(x.time)}</span></div>`).join(''):empty('暂无后续时间'));
   paint('#overview-auto',autoTasks.length?[...autoTasks].sort((a,b)=>(b.status==='running')-(a.status==='running')||b.updated_at.localeCompare(a.updated_at)).map(t=>{const p=batchProgress(t);return `<tr><td>${titleButton('auto-detail',t.id,t.title)}</td><td data-label="本批次"><span class="batch-number">${p.done}<small>/ ${p.total}</small></span><progress max="${p.total}" value="${p.done}"></progress></td><td data-label="状态">${autoBadge(t)}</td><td data-label="最近产出" class="snapshot-result">${escapeHTML(compactText(t.last_result)||'暂无执行记录')}</td><td class="action-cell"><button class="icon-button" data-auto-detail="${escapeHTML(t.id)}" aria-label="查看任务进展">${icon('arrow')}</button></td></tr>`;}).join(''):emptyRow(5,'暂无 AI 任务'));
-  const enabled=state.settings.enabled,schedule=(state.task_schedules||[]).find(s=>s.id==='nightly-scan');$('#enabled-badge').textContent=enabled?'已开启':'已关闭';$('#enabled-badge').className='badge '+(enabled?'good':'');$('#next-scan').textContent=enabled&&schedule?.enabled?dateShort(schedule.next_at):'未启用';
+  const enabled=state.settings.enabled,schedule=(state.task_schedules||[]).find(s=>s.id==='nightly-scan');$('#enabled-badge').textContent=enabled?'已开启':'已关闭';$('#enabled-badge').className='badge '+(enabled?'good':'');$('#next-scan').textContent=enabled&&schedule?.enabled?'下次 '+dateShort(schedule.next_at)+(schedule?' · 每天 '+scanTimes(schedule).join('、'):''):'未启用';$('#scan-summary').textContent=`回看 ${state.settings.lookback_hours} 小时对话 · 关注未来 ${state.settings.horizon_hours} 小时`;
   const busy=state.busy||(state.work_tasks||[]).some(t=>t.action==='scan'&&['ready','running'].includes(t.status));for(const id of ['preview','apply','open-check'])$('#'+id).disabled=busy;
 }
 const itemRequests=new Map();
@@ -108,9 +108,26 @@ function renderWork(){
   $('#task-queue-info').textContent=isTasks?`${tasks.length} 个任务`:`${total>source.length?'最近 '+source.length+' 条 / 共 '+total+' 次':runs.length+' 次执行'}`;
 }
 async function openDefinitionRuns(id){try{const data=await api('/api/definitions/'+encodeURIComponent(id));scopedExecutions={id,rows:data.executions.map(r=>({...r,title:data.task.title})),total:data.total};workScope=id;workTab='executions';$('#task-search').value='';updateTaskControls();show('work');renderWork();$('#detail-dialog').close();}catch(error){notice(error.message,true);}}
+function scanTimes(schedule){try{const v=Array.isArray(schedule.daily_times)?schedule.daily_times:JSON.parse(schedule.daily_times||'[]');return v.length?v:[String(schedule.daily_hour).padStart(2,'0')+':00'];}catch{return [];}}
+function scanConfigForm(t){
+  const s=state.settings,field=(name,label,min,max,unit)=>`<label>${label}<span class="input-unit"><input name="${name}" type="number" min="${min}" max="${max}" value="${escapeHTML(String(s[name]))}" required><span>${unit}</span></span></label>`;
+  return `<form id="scan-config-form" class="scan-config"><div class="scan-config-switch"><div><b>启用检查待办</b><small>关闭后到点不再检查，也不能立即执行</small></div><label class="switch"><input name="enabled" type="checkbox" aria-label="启用检查待办" ${t.enabled?'checked':''}><span></span></label></div>`+
+    `<label class="span-two">检查时刻<input name="times" type="text" value="${escapeHTML((t.daily_times||[]).join(', '))}" placeholder="09:00, 14:00, 20:00" required><small>逗号分隔，24 小时制，最多 8 个</small></label>`+
+    `<div class="form-grid">${field('lookback_hours','回看对话',1,720,'小时')}${field('horizon_hours','关注未来',1,168,'小时')}${field('max_per_run','每轮最多安排',1,20,'条')}</div>`+
+    `<p class="field-hint">“回看对话”决定读取最近多久的 Codex、Claude 对话；“关注未来”决定检查并安排多久之内的事项。通知时段、每天上限等提醒规则在设置里，对所有提醒生效。</p>`+
+    `<div class="scan-config-foot"><span class="muted" data-scan-config-state role="status">修改后保存，下一轮检查生效</span><button class="button primary" type="submit">保存检查设置</button></div></form>`;
+}
+async function saveScanConfig(form){
+  const f=form.elements,button=form.querySelector('[type=submit]'),status=form.querySelector('[data-scan-config-state]');
+  const body={id:'nightly-scan',enabled:f.enabled.checked,times:f.times.value.trim(),lookback_hours:Number(f.lookback_hours.value),horizon_hours:Number(f.horizon_hours.value),max_per_run:Number(f.max_per_run.value)};
+  button.disabled=true;status.textContent='正在保存…';
+  try{await api('/api/schedule/config',body);status.textContent='已保存';notice('检查待办设置已保存。');await refresh();definitionDetail('schedule:nightly-scan');}
+  catch(error){status.textContent=error.message;}finally{button.disabled=false;}
+}
 async function definitionDetail(id){try{
   const data=await api('/api/definitions/'+encodeURIComponent(id)),t=data.task;
   let content=definitionBadge(t)+(t.origin?`<span class="badge">${escapeHTML(originNames[t.origin]||t.origin)}</span>`:'')+`<h3 class="detail-title">${escapeHTML(t.display_title||t.title)}</h3>`+section('这个任务做什么',paragraph(t.description))+facts([['执行方式',t.kind==='schedule'?(t.daily_times?.length?t.daily_times.join('、'):'每天 '+String(t.daily_hour).padStart(2,'0')+':00'):'单次执行'],['下次执行',t.next_at?date(t.next_at):'—'],['累计执行',t.run_count+' 次']]);
+  if(t.schedule_id==='nightly-scan')content+=section('检查设置',scanConfigForm(t));
   content+=section('读取哪些内容',paragraph(t.source_description));
   if(t.params?.sources?.length)content+=`<ul class="detail-list">${t.params.sources.map(url=>`<li>${webLink(url,url)}</li>`).join('')}</ul>`;
   if(t.params?.text)content+=section('通知原文',paragraph(t.params.text));
@@ -167,10 +184,6 @@ function render(){
   draw[currentView]?.();renderTunnel();
   if(currentView==='settings'&&!dirty&&!saving){
     for(const [key,value] of Object.entries(state.settings)){const field=$('#settings-form').elements.namedItem(key);if(field){if(field.type==='checkbox')field.checked=value;else field.value=value;}}
-    const schedule=(state.task_schedules||[]).find(s=>s.id==='nightly-scan');
-    const definition=(state.task_view?.definitions||[]).find(d=>d.schedule_id==='nightly-scan');
-    const times=schedule?(Array.isArray(schedule.daily_times)?schedule.daily_times:JSON.parse(schedule.daily_times||'[]')):definition?.daily_times||[];
-    $('#check-times').value=times.join(', ');
   }
   $('#database-path').textContent=state.database;
 }
@@ -189,7 +202,7 @@ function listMarkup(rows,resolve){return `<ul class="detail-list">${rows.map(x=>
 function itemTitle(id){return state.items.find(i=>i.item_id===id)?.title||'相关事项';}
 async function runDetail(id){try{
   const r=await api('/api/runs/'+encodeURIComponent(id)),result=r.result||{},sources=Object.entries(r.sources||{});
-  let content=detailHeader(r.mode==='APPLY'?'开放事项检查':'开放事项预览',r.status,r.status==='completed'?'检查完成':null);
+  let content=detailHeader(r.mode==='APPLY'?'检查待办':'检查待办（预览）',r.status,r.status==='completed'?'检查完成':null);
   content+=facts([['开始时间',date(r.started_at)],['结束时间',r.finished_at?date(r.finished_at):'尚未结束'],['执行方式',r.mode==='APPLY'?'正式执行':'预览']]);
   content+=`<div class="detail-stats"><span><b>${result.candidates?.length||0}</b>候选事项</span><span><b>${result.created?.length||0}</b>新增提醒</span><span><b>${result.skipped?.length||0}</b>已跳过</span></div>`;
   if(r.error)content+=section('异常说明',paragraph(r.error));
@@ -208,13 +221,14 @@ function notificationDetail(id){const n=(state.notifications||[]).find(n=>n.id==
 function taskFields(){const f=$('#task-form').elements,query=f.action.value==='query';document.querySelectorAll('.query-field').forEach(n=>n.hidden=!query);f.question.required=query;f.sources.required=query;$('#task-text-field').hidden=query;f.text.required=!query;f.notify.disabled=!query;if(!query)f.notify.checked=true;const later=f.when.value==='later';$('#task-time-field').hidden=!later;f.execute_at.required=later;}
 function openTask(){if(!taskRequestKey)taskRequestKey=crypto.randomUUID();taskFields();$('#task-dialog').showModal();}
 $('#task-form').addEventListener('change',taskFields);
-$('#task-form').addEventListener('submit',async event=>{event.preventDefault();const f=event.target.elements,body={title:f.title.value.trim(),action:f.action.value,notify:f.notify.checked,request_key:taskRequestKey||(taskRequestKey=crypto.randomUUID())};if(f.when.value==='later')body.execute_at=f.execute_at.value+(f.execute_at.value.length===16?':00':'')+'+08:00';if(body.action==='query'){body.question=f.question.value.trim();body.sources=f.sources.value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);}else body.text=f.text.value;$('#create-task').disabled=true;try{const result=await api('/api/tasks/create',body);$('#task-dialog').close();event.target.reset();taskRequestKey=null;taskFields();taskFilter='all';workTab='tasks';$('#task-search').value='';updateTaskControls();show('work');await refresh();notice(result.task.status==='ready'?'任务已排队，正在准备执行。':'任务已创建，将在指定时间开始。');}catch(error){notice(error.message,true);}finally{$('#create-task').disabled=false;}});
+$('#task-form').addEventListener('submit',async event=>{event.preventDefault();const f=event.target.elements,body={title:f.title.value.trim(),action:f.action.value,notify:f.notify.checked,request_key:taskRequestKey||(taskRequestKey=crypto.randomUUID())};if(f.when.value==='later')body.execute_at=f.execute_at.value+(f.execute_at.value.length===16?':00':'')+'+08:00';if(body.action==='query'){body.question=f.question.value.trim();body.sources=f.sources.value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);}else body.text=f.text.value;$('#create-task').disabled=true;try{const result=await api('/api/tasks/create',body);$('#task-dialog').close();event.target.reset();taskRequestKey=null;taskFields();if(taskFilter==='finished')taskFilter='active';workTab='tasks';$('#task-search').value='';updateTaskControls();show('work');await refresh();notice(result.task.status==='ready'?'任务已排队，正在准备执行。':'任务已创建，将在指定时间开始。');}catch(error){notice(error.message,true);}finally{$('#create-task').disabled=false;}});
 function updateTaskControls(){document.querySelectorAll('[data-task-filter]').forEach(n=>{const active=n.dataset.taskFilter===taskFilter;n.classList.toggle('active',active);n.setAttribute('aria-pressed',String(active));});document.querySelectorAll('[data-work-tab]').forEach(n=>{const active=n.dataset.workTab===workTab;n.classList.toggle('selected',active);n.setAttribute('aria-pressed',String(active));});}
+updateTaskControls();
 async function run(apply){$('#preview').disabled=true;$('#apply').disabled=true;try{await api('/api/run',{apply});$('#check-dialog').close();notice(apply?'检查已启动，校验后会安排飞书提醒。':'预览已启动，完成后可在运行历史查看。');await refresh();}catch(error){notice(error.message,true);$('#preview').disabled=false;$('#apply').disabled=false;}}
 $('#settings-form').addEventListener('input',()=>{dirty=true;$('#settings-save-state').textContent='有未保存的修改';});
 $('#settings-form').addEventListener('change',updateModelPreview);
 $('#settings-form').addEventListener('invalid',event=>{const parent=event.target.closest('details');if(parent)parent.open=true;},true);
-$('#settings-form').addEventListener('submit',async event=>{event.preventDefault();if(saving)return;const values={};for(const field of event.target.elements){if(!field.name)continue;values[field.name]=field.type==='checkbox'?field.checked:field.type==='number'?Number(field.value):field.value.trim();}values.fallback_models=[$('#fallback-model-1').value,$('#fallback-model-2').value].filter(Boolean);saving=true;$('#save-settings').disabled=true;try{await api('/api/settings',values);const checkTimes=$('#check-times').value.trim();if(checkTimes)await api('/api/schedule',{id:'nightly-scan',times:checkTimes});dirty=false;$('#settings-save-state').textContent='设置已同步';notice('设置已保存，下一次模型调用生效。');await refresh();}catch(error){notice(error.message,true);}finally{saving=false;$('#save-settings').disabled=false;}});
+$('#settings-form').addEventListener('submit',async event=>{event.preventDefault();if(saving)return;const values={};for(const field of event.target.elements){if(!field.name)continue;values[field.name]=field.type==='checkbox'?field.checked:field.type==='number'?Number(field.value):field.value.trim();}values.fallback_models=[$('#fallback-model-1').value,$('#fallback-model-2').value].filter(Boolean);saving=true;$('#save-settings').disabled=true;try{await api('/api/settings',values);dirty=false;$('#settings-save-state').textContent='设置已同步';notice('设置已保存，下一次模型调用生效。');await refresh();}catch(error){notice(error.message,true);}finally{saving=false;$('#save-settings').disabled=false;}});
 function randomAccessPassword(){const alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_',bytes=new Uint8Array(22);crypto.getRandomValues(bytes);return Array.from(bytes,byte=>alphabet[byte&63]).join('');}
 $('#access-password-random').addEventListener('click',()=>{const input=$('#access-password-input');input.value=randomAccessPassword();input.focus();input.select();$('#access-password-state').textContent='已生成，保存前请先复制或记下。';});
 $('#access-password-save').addEventListener('click',async()=>{const input=$('#access-password-input'),stateNode=$('#access-password-state'),value=input.value.trim();if(value.length<12){stateNode.textContent='新口令至少需要 12 个字符。';input.focus();return;}const button=$('#access-password-save');button.disabled=true;try{await api('/api/access/password',{password:value});stateNode.textContent='已更新：其他设备需重新登录，请把新口令存入密码管理器。';notice('访问口令已更新。');}catch(error){stateNode.textContent=error.message;}finally{button.disabled=false;}});
@@ -232,7 +246,7 @@ async function copyText(value){
 }
 $('#tunnel-copy').addEventListener('click',async()=>{const field=$('#tunnel-url');if(!field.value)return;try{await copyText(field.value);notice('公网链接已复制。');}catch{field.focus();field.select();notice('请复制已选中的链接。');}});
 $('#menu-toggle').addEventListener('click',()=>{toggleRemote(false);window.WorkbenchNavigation.toggle();});$('#nav-close').addEventListener('click',()=>window.WorkbenchNavigation.collapse());$('#nav-scrim').addEventListener('click',()=>closeNavigation(true));
-$('#refresh').addEventListener('click',()=>refresh(true));$('#open-check').addEventListener('click',()=>$('#check-dialog').showModal());$('#preview').addEventListener('click',()=>run(false));$('#apply').addEventListener('click',()=>run(true));$('#close-dialog').addEventListener('click',()=>$('#detail-dialog').close());
+$('#refresh').addEventListener('click',()=>refresh(true));$('#scan-config').addEventListener('click',()=>definitionDetail('schedule:nightly-scan'));$('#open-scan-config').addEventListener('click',()=>definitionDetail('schedule:nightly-scan'));document.addEventListener('submit',event=>{if(event.target.id==='scan-config-form'){event.preventDefault();saveScanConfig(event.target);}});$('#open-check').addEventListener('click',()=>$('#check-dialog').showModal());$('#preview').addEventListener('click',()=>run(false));$('#apply').addEventListener('click',()=>run(true));$('#close-dialog').addEventListener('click',()=>$('#detail-dialog').close());
 for(const id of ['task-search','item-search'])$('#'+id).addEventListener('input',()=>{if(state)({ 'task-search':renderWork,'item-search':renderItems})[id]();});
 $('#item-filter').addEventListener('change',()=>{if(state)renderItems();});$('#task-scope').addEventListener('change',async event=>{workScope=event.target.value;if(workScope==='all'){scopedExecutions=null;renderWork();}else await openDefinitionRuns(workScope);});$('#run-filter').addEventListener('change',()=>{if(state)renderRuns();});
 document.addEventListener('keydown',event=>{
@@ -250,7 +264,7 @@ document.addEventListener('click',async event=>{
   const close=event.target.closest('[data-close]');if(close){$('#'+close.dataset.close).close();return;}
   const nav=event.target.closest('.nav[data-view],.section-link[data-view],.brand[data-view],[data-go]');if(nav){if(nav.tagName==='A'&&(event.metaKey||event.ctrlKey||event.shiftKey||event.altKey||event.button!==0))return;event.preventDefault();show(nav.dataset.view||nav.dataset.go);return;}
   if(event.target.closest('[data-new-task]')){openTask();return;}
-  const filter=event.target.closest('[data-task-filter]');if(filter){taskFilter=filter.dataset.taskFilter;updateTaskControls();if(state)renderWork();return;}
+  const filter=event.target.closest('[data-task-filter]');if(filter){taskFilter=filter.dataset.taskFilter;try{localStorage.setItem('dafeiyu.task-filter',taskFilter);}catch{}updateTaskControls();if(state)renderWork();return;}
   const tab=event.target.closest('[data-work-tab]');if(tab){workTab=tab.dataset.workTab;workScope='all';scopedExecutions=null;$('#task-search').value='';updateTaskControls();if(state)renderWork();return;}
   if(!state)return;
   const cancel=event.target.closest('[data-cancel-task]');if(cancel){cancel.disabled=true;try{await api('/api/tasks/cancel',{task_id:cancel.dataset.cancelTask});await refresh();taskDetail(cancel.dataset.cancelTask);notice('任务已取消，尚未发送的通知已停止。');}catch(error){notice(error.message,true);cancel.disabled=false;}return;}
