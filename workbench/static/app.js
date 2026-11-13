@@ -4,8 +4,8 @@ const token = $('meta[name=reminder-token]').content;
 let state = null, currentView = 'overview', dirty = false, saving = false, tunnelBusy = false;
 let taskFilter = (()=>{try{const v=localStorage.getItem('dafeiyu.task-filter');return ['all','active','finished'].includes(v)?v:'active';}catch{return 'active';}})(), workTab = 'tasks', workScope = 'all', toastTimer, lastConnectionError = '', taskRequestKey = null;
 const cache = new WeakMap();
-const names = {codex:'Codex 聊天记录',claude:'Claude 聊天记录',fish:'小鱼',bailong:'白龙',daxiaojie:'大小姐',overview:'总览',work:'定时任务',auto:'AI 任务',activity:'执行记录',items:'事项',timeline:'时间线',runs:'事项检查记录',settings:'设置'};
-const descriptions = {codex:'查看官方 Codex、白龙与小鱼的历史对话。',claude:'查看 Windows、WSL 与大小姐的历史对话。',activity:'回看实际执行过程、结果、产物与通知状态。',fish:'桌面和工作台里的同一个伙伴。',bailong:'在网页上和白龙（Codex）对话，与飞书同源。',daxiaojie:'在网页上和大小姐对话，与飞书同源。',overview:'',work:'安排查询与通知，到点执行，随时查看结果。',auto:'给出目标，选择轮数，让下一步接着发生。',items:'跟进每一件事，完成后停止后续提醒。',timeline:'事项、提醒与系统任务在时间上的统一视图。',runs:'回看检查待办每一轮（定时与手动）的结果。',settings:'模型、预算与提醒规则；检查待办的设置在它自己的任务里。'};
+const names = {codex:'Codex 聊天记录',claude:'Claude 聊天记录',fish:'小鱼',bailong:'白龙',daxiaojie:'大小姐',overview:'总览',work:'定时任务',auto:'AI 任务',activity:'执行记录',items:'事项',timeline:'时间线',inspection:'检查待办',settings:'设置'};
+const descriptions = {codex:'查看官方 Codex、白龙与小鱼的历史对话。',claude:'查看 Windows、WSL 与大小姐的历史对话。',activity:'回看实际执行过程、结果、产物与通知状态。',fish:'桌面和工作台里的同一个伙伴。',bailong:'在网页上和白龙（Codex）对话，与飞书同源。',daxiaojie:'在网页上和大小姐对话，与飞书同源。',overview:'',work:'安排查询与通知，到点执行，随时查看结果。',auto:'给出目标，选择轮数，让下一步接着发生。',items:'跟进每一件事，完成后停止后续提醒。',timeline:'事项、提醒与系统任务在时间上的统一视图。',inspection:'定时读取邮件、飞书与对话，整理事项并安排提醒。',settings:'模型、预算与提醒规则；检查待办的设置在它自己的任务里。'};
 const statusNames = {open:'待处理',pending:'等待到期',ready:'已就绪',retry:'等待重试',unknown:'待核对',sending:'发送中',sent:'已发送',expired:'已过期',completed:'已完成',dismissed:'已取消',cancelled:'已取消',deferred:'已暂缓',suppressed:'已停止',scheduled:'已安排',legacy:'已安排',failed:'失败',uncertain:'待核对',creating:'待核对',running:'执行中',partial:'部分失败',interrupted:'已中断',paused:'已暂停',interrupted_send:'待核对'};
 const actionNames = {query:'信息查询',notify:'发送通知',scan:'例行检查'};
 const sourceNames = {tracker:'招聘记录',tasks:'飞书任务',calendar:'飞书日历',mail_primary:'主邮箱',mail_secondary:'备用邮箱',codex:'Codex 对话',claude:'Claude 对话'};
@@ -42,7 +42,7 @@ function askConfirm(text,label='确认执行'){return new Promise(resolve=>{cons
 async function api(path,body,retried=false){const response=await fetch(path,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-Reminder-Token':token},body:JSON.stringify(body)});let result;try{result=await response.json();}catch{throw Error('服务暂时不可用，请稍后重试。');}if(response.status===409&&result.confirm_required&&!retried){if(!await askConfirm(result.error||'这个操作需要确认'))throw Error('已取消');return api(path,{...(body||{}),confirm:true},true);}if(!response.ok)throw Error(result.error||'操作失败');return result;}
 function closeNavigation(restoreFocus=false){window.WorkbenchNavigation.dismiss(restoreFocus);}
 function show(view,navigate=true){
-  if(view==='reminders')view='items';if(!names[view])view='overview';
+  if(view==='reminders')view='items';if(view==='runs')view='inspection';if(!names[view])view='overview';
   const changed=currentView!==view;currentView=view;document.body.dataset.view=view;
   document.querySelectorAll('.view').forEach(node=>node.hidden=node.id!==view);
   window.WorkbenchNavigation.sync(view);
@@ -58,27 +58,106 @@ function show(view,navigate=true){
 }
 function taskStatus(task){return task.status==='completed'?({query:'查询完成',scan:'检查完成',notify:'处理完成'}[task.action]||'执行完成'):statusNames[task.status]||task.status;}
 function taskNotification(task){const note=(state.notifications||[]).find(n=>n.task_id===task.id);if(note)return badge(note.status);if(!task.notify)return '<span class="muted">不通知</span>';if(task.status==='cancelled')return '<span class="muted">已停止</span>';return `<span class="muted">${['failed','expired'].includes(task.status)?'未生成':'等待结果'}</span>`;}
-function attention(){const rows=[];for(const task of state.work_tasks||[]){if(['failed','expired'].includes(task.status))rows.push({title:task.title,error:task.error||'执行未完成',key:'task',id:task.id});}for(const note of state.notifications||[]){if(['failed','unknown','retry'].includes(note.status))rows.push({title:'结果通知需要处理',error:note.error||statusNames[note.status],key:'notification',id:note.id});}for(const reminder of state.reminders){if(['failed','uncertain','creating'].includes(reminder.status))rows.push({title:reminder.title,error:reminder.error||'提醒安排结果待核对',key:'reminder',id:reminder.id});}for(const job of state.sync_jobs||[]){if(['pending','blocked','retry'].includes(job.status))rows.push({title:'事项进展等待同步',error:job.last_error||'等待同步到飞书',key:'item',id:job.item_id});}return rows;}
 function timeBadge(value){return `<span class="time-badge ${value.phase}"><i></i>${escapeHTML(value.label)}</span>`;}
 function compactText(value,limit=86){return plainResult(value).replace(/\s+/g,' ').slice(0,limit);}
 function dateShort(value){return value?new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Taipei',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(value)):'—';}
 function relatedReminder(item){return [...state.reminders].filter(r=>r.item_id===item.item_id&&['scheduled','legacy'].includes(r.status)&&ReminderTime.timestamp(r.notify_at)!==null).sort((a,b)=>{const af=new Date(a.notify_at)>new Date(),bf=new Date(b.notify_at)>new Date();return bf-af||(af?a.notify_at.localeCompare(b.notify_at):b.notify_at.localeCompare(a.notify_at));})[0];}
-function renderExecutionChart(days){
-  const peak=Math.max(1,...days.map(d=>d.ai+d.scheduled));
-  return `<div class="activity-bars" role="img" aria-label="近七天实际执行次数">${days.map(d=>{const total=d.ai+d.scheduled;return `<div class="activity-day" title="${d.date}：AI ${d.ai} 轮，定时任务 ${d.scheduled} 次"><div class="bar-column"><div class="bar-assembly" data-height="${total/peak*100}"><span class="bar-value">${total||''}</span><div class="stack-bar"><i class="bar-scheduled" data-weight="${d.scheduled}"></i><i class="bar-ai" data-weight="${d.ai}"></i></div></div></div><span class="bar-date">${d.date.slice(5).replace('-','/')}</span></div>`;}).join('')}</div>`;
+const INSPECTION_ID='schedule:nightly-scan',RECENT_MS=72*3600e3;
+let linkIssues=[],linkCheckedAt=0;
+async function checkLinks(){if(Date.now()-linkCheckedAt<600000)return;linkCheckedAt=Date.now();try{const r=await api('/api/links');linkIssues=(r.checks||[]).filter(c=>c.status==='error');if(currentView==='overview'&&state)renderOverview();}catch{linkCheckedAt=0;}}
+const actionButton=(key,id,label)=>`<button class="button secondary compact" data-${key}="${escapeHTML(id)}">${escapeHTML(label)}</button>`;
+const shanghai=(value,options)=>new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',...options}).format(new Date(value));
+const clockTime=value=>shanghai(value,{hour:'2-digit',minute:'2-digit',hour12:false});
+const dayKey=value=>shanghai(value,{year:'numeric',month:'2-digit',day:'2-digit'});
+function dayLabel(value){const key=dayKey(value),today=dayKey(Date.now()),tomorrow=dayKey(Date.now()+864e5);const label=shanghai(value,{month:'long',day:'numeric',weekday:'short'});return key===today?'今天 · '+label:key===tomorrow?'明天 · '+label:label;}
+// Only what needs a decision or a fix; nothing here is decoration.
+function attentionRows(){
+  const rows=[],recent=value=>value&&Date.now()-new Date(value)<RECENT_MS;
+  for(const x of state.inspection?.issues||[])rows.push({level:x.kind==='failure'?'bad':'warn',title:x.title,detail:x.detail+(x.since&&x.since!==x.at?` · 自 ${dateShort(x.since)} 起`:'')+(x.kind==='failure'&&state.inspection.retry_at?` · ${dateShort(state.inspection.retry_at)} 自动重试`:''),action:`<button class="button secondary compact" data-go="inspection">查看</button>`});
+  for(const c of linkIssues)rows.push({level:'bad',title:c.name+' 连接异常',detail:c.hint||c.detail,action:`<button class="button secondary compact" data-go="settings">查看</button>`});
+  for(const t of state.auto?.tasks||[]){
+    if(t.status==='waiting_user')rows.push({level:'warn',kind:'ai',title:t.title,detail:t.rounds>=t.max_rounds?'轮次用完，等你决定':'等你回答',action:actionButton('auto-detail',t.id,'去处理')});
+    else if(t.status==='running'&&t.error)rows.push({level:'bad',title:t.title,detail:compactText(t.error,160),action:actionButton('auto-detail',t.id,'查看')});
+  }
+  const deciding=state.items.filter(x=>x.is_following&&x.needs_decision);
+  if(deciding.length===1)rows.push({level:'warn',kind:'decide',title:deciding[0].title,detail:'提醒两次仍无进展',action:actionButton('item',deciding[0].item_id,'去决定')});
+  else if(deciding.length)rows.push({level:'warn',kind:'decide',title:`${deciding.length} 个事项等你决定`,detail:'提醒两次仍无进展',tip:deciding.map(x=>x.title).join('\n'),action:`<button class="button secondary compact" data-go="items">去决定</button>`});
+  for(const t of state.work_tasks||[])if(t.action!=='scan'&&['failed','expired'].includes(t.status)&&recent(t.updated_at))rows.push({level:'bad',title:t.title,detail:compactText(t.error||'执行未完成',160),action:actionButton('task',t.id,'查看')});
+  for(const n of state.notifications||[])if(['failed','unknown'].includes(n.status)&&recent(n.updated_at||n.created_at))rows.push({level:'bad',title:'结果通知未送达',detail:compactText(n.error||statusNames[n.status],160),action:actionButton('notification',n.id,'查看')});
+  for(const r of state.reminders)if(['failed','uncertain','creating'].includes(r.status)&&recent(r.updated_at))rows.push({level:'warn',title:r.title,detail:r.error||'飞书提醒的安排结果待核对',action:actionButton('reminder',r.id,'查看')});
+  for(const j of state.sync_jobs||[])if(j.status==='blocked'||(j.status==='retry'&&j.last_error))rows.push({level:'warn',title:itemTitle(j.item_id),detail:'事项进展未能同步到飞书：'+compactText(j.last_error||'等待同步',120),action:actionButton('item',j.item_id,'查看')});
+  return rows;
+}
+function agendaEvents(){
+  const now=Date.now(),following=state.items.filter(x=>x.is_following),events=[];
+  for(const x of following)if(x.deadline&&new Date(x.deadline)>now)events.push({kind:'item',id:x.item_id,title:x.title,time:x.deadline,label:'截止'});
+  for(const r of state.reminders)if(ReminderTime.reminder(r).phase==='future'&&following.some(x=>x.item_id===r.item_id&&x.next_reminder_at===r.notify_at))events.push({kind:'item',id:r.item_id,title:itemTitle(r.item_id),time:r.notify_at,label:'提醒'});
+  for(const t of state.work_tasks||[])if(t.action!=='scan'&&['pending','ready','retry'].includes(t.status)&&(t.execute_at||t.requested_for))events.push({kind:'task',id:t.id,title:t.title,time:t.execute_at||t.requested_for,label:t.action==='notify'?'通知':'查询'});
+  events.sort((a,b)=>new Date(a.time)-new Date(b.time));
+  const horizon=dayKey(now+864e5),soon=events.filter(e=>dayKey(e.time)<=horizon);
+  return {events:soon.length?soon:events.slice(0,3),later:!soon.length&&events.length>0,all:events};
+}
+function agendaMarkup({events,later}){
+  if(!events.length)return empty('接下来没有安排','新的事项和提醒会出现在这里。');
+  let day='',html=later?'<p class="agenda-note">今明两天没有安排，最近的是：</p>':'';
+  for(const e of events.slice(0,7)){const label=dayLabel(e.time);if(label!==day){day=label;html+=`<div class="agenda-day">${escapeHTML(label)}</div>`;}html+=`<div class="agenda-row" title="${escapeHTML(e.title+' · '+ReminderTime.relative(e.time))}"><span class="agenda-time">${clockTime(e.time)}</span><div class="agenda-main">${titleButton(e.kind,e.id,e.title)}</div><span class="agenda-tag">${e.label}</span></div>`;}
+  return html;
+}
+const levelStatus={good:'completed',bad:'failed',warn:'running'};
+function inspectionState(i){
+  if(!i)return {level:'',label:'读取中',line:''};
+  const last=i.last_success;
+  if(!i.enabled)return {level:'',label:'已停用',line:'开启后按设定时刻检查。'};
+  if(i.running)return {level:'warn',label:'检查中',line:'正在读取邮件、飞书和对话…'};
+  if(i.failure_streak)return {level:'bad',label:i.failure_streak>1?`连续 ${i.failure_streak} 次失败`:'上次失败',line:(i.retry_at?`${dateShort(i.retry_at)} 自动重试 · `:'')+`最后一次成功：${last?dateShort(last.started_at):'无'}`};
+  if(!last)return {level:'',label:'尚未检查',line:'还没有完成过检查。'};
+  return {level:'good',label:'正常',line:`上次 ${dateShort(last.started_at)}${last.summary?' · '+last.summary:''}`};
+}
+const legendDot=(cls,label,count)=>`<span class="legend-item"><i class="swatch ${cls}"></i>${label}<b>${count}</b></span>`;
+// Mark sizes are applied through CSSOM because the page policy blocks inline style attributes.
+function sizeMarks(root){root.querySelectorAll('[data-grow]').forEach(n=>n.style.flexGrow=n.dataset.grow);root.querySelectorAll('[data-h]').forEach(n=>n.style.height=n.dataset.h+'%');root.querySelectorAll('[data-w]').forEach(n=>n.style.width=n.dataset.w+'%');}
+function tile(label,value,viz,foot,unit=''){return `<span class="kpi-label">${label}</span><span class="kpi-value">${value}${unit?`<small>${unit}</small>`:''}</span><span class="kpi-viz">${viz}</span><span class="kpi-foot">${foot}</span>`;}
+// Thin segmented bar: one whole split into exclusive parts, widths proportional, 2px gaps.
+function segmentBar(parts){const total=parts.reduce((n,p)=>n+p.value,0)||1;return `<span class="segment-bar" role="img" aria-label="${escapeHTML(parts.map(p=>p.label+' '+p.value).join('，'))}">${parts.filter(p=>p.value).map(p=>`<i class="${p.cls}" data-grow="${p.value}" title="${escapeHTML(p.label+'：'+p.value)}"></i>`).join('')}</span>`;}
+function weekColumns(){
+  const now=Date.now(),days=[...Array(7)].map((_,n)=>({key:dayKey(now+n*864e5),at:now+n*864e5,count:0}));
+  for(const e of agendaEvents().all){const d=days.find(x=>x.key===dayKey(e.time));if(d)d.count++;}
+  const peak=Math.max(1,...days.map(d=>d.count));
+  const cols=days.map((d,n)=>`<span class="week-col${n===0?' today':''}" title="${escapeHTML(shanghai(d.at,{month:'numeric',day:'numeric',weekday:'short'})+'：'+d.count+' 项')}"><i data-h="${d.count?Math.max(12,Math.round(d.count/peak*100)):0}"></i><em>${n===0?'今':n===1?'明':shanghai(d.at,{weekday:'narrow'})}</em></span>`).join('');
+  return {total:days.reduce((n,d)=>n+d.count,0),markup:`<span class="week-chart" role="img" aria-label="${escapeHTML('未来 7 天每天的安排：'+days.map(d=>d.count).join('、'))}">${cols}</span>`};
+}
+function runStrip(i){
+  const runs=[...(i?.runs||[])].filter(r=>r.status!=='running').slice(0,14).reverse();
+  if(!runs.length)return '<span class="run-strip empty">还没有检查记录</span>';
+  return `<span class="run-strip" role="img" aria-label="最近 ${runs.length} 次检查：${runs.filter(r=>['completed','partial'].includes(r.status)).length} 次成功">${runs.map(r=>{const ok=['completed','partial'].includes(r.status),bad=['failed','interrupted'].includes(r.status);return `<i class="${ok?'ok':bad?'bad':'idle'}${r.apply?'':' preview'}" title="${escapeHTML(dateShort(r.started_at)+' '+(r.apply?'':'预览 ')+(runLabels[r.status]||r.status))}"></i>`;}).join('')}</span>`;
 }
 function renderOverview(){
-  const following=state.items.filter(x=>x.is_following),completed=state.items.filter(x=>x.is_completed),counts={future:following.length,elapsed:completed.length},total=state.items.length||1,upcomingReminders=state.reminders.filter(r=>ReminderTime.reminder(r).phase==='future'&&following.some(x=>x.item_id===r.item_id&&x.next_reminder_at===r.notify_at)).sort((a,b)=>a.notify_at.localeCompare(b.notify_at)),autoTasks=state.auto?.tasks||[],dashboard=state.dashboard||{days:[],ai_total:0,week_total:0,week_failed:0};
-  $('#metric-future').textContent=counts.future;$('#metric-elapsed').textContent=counts.elapsed;$('#metric-reminders').textContent=upcomingReminders.length;$('#metric-rounds').textContent=dashboard.ai_total;
-  $('#future-share').style.width=`${counts.future/total*100}%`;$('#elapsed-share').style.width=`${counts.elapsed/total*100}%`;
-  const futureItems=following.filter(x=>ReminderTime.item(x).phase==='future').sort((a,b)=>a.deadline.localeCompare(b.deadline));
-  $('#metric-future-note').textContent=futureItems.length?'最近日期 '+dateShort(futureItems[0].deadline):'持续跟进的事项';$('#metric-reminders-note').textContent=upcomingReminders.length?'下次 '+dateShort(upcomingReminders[0].notify_at):'暂无后续提醒';$('#metric-ai-note').textContent=`${autoTasks.filter(t=>t.status==='running').length} 项运行中 · ${autoTasks.length} 项任务`;
-  $('#week-total').textContent=dashboard.week_total;$('#week-breakdown').textContent=`AI ${dashboard.days.reduce((n,d)=>n+d.ai,0)} 轮 · 定时任务 ${dashboard.days.reduce((n,d)=>n+d.scheduled,0)} 次`;$('#week-failed').textContent=dashboard.week_failed?`${dashboard.week_failed} 次失败`:'';paint('#execution-chart',renderExecutionChart(dashboard.days));document.querySelectorAll('.bar-assembly').forEach(bar=>{bar.style.height=bar.dataset.height+'%';bar.querySelectorAll('[data-weight]').forEach(segment=>segment.style.flexGrow=segment.dataset.weight);});
-  const upcoming=[...futureItems.map(x=>({kind:'item',id:x.item_id,title:x.title,time:x.deadline,label:'事项日期'})),...upcomingReminders.map(x=>({kind:'item',id:x.item_id,title:x.title,time:x.notify_at,label:'提醒'})),...(state.work_tasks||[]).filter(t=>['pending','ready','retry'].includes(t.status)).map(t=>({kind:'task',id:t.id,title:t.title,time:t.execute_at||t.requested_for,label:'定时任务'}))].sort((a,b)=>a.time.localeCompare(b.time)).slice(0,3);
-  paint('#upcoming-list',upcoming.length?upcoming.map(x=>`<div class="clock-row"><span class="clock-time">${dateShort(x.time)}</span><div class="clock-content">${titleButton(x.kind,x.id,x.title)}<span>${x.label}</span></div><span class="countdown">${ReminderTime.relative(x.time)}</span></div>`).join(''):empty('暂无后续时间'));
-  paint('#overview-auto',autoTasks.length?[...autoTasks].sort((a,b)=>(b.status==='running')-(a.status==='running')||b.updated_at.localeCompare(a.updated_at)).map(t=>{const p=batchProgress(t);return `<tr><td>${titleButton('auto-detail',t.id,t.title)}</td><td data-label="本批次"><span class="batch-number">${p.done}<small>/ ${p.total}</small></span><progress max="${p.total}" value="${p.done}"></progress></td><td data-label="状态">${autoBadge(t)}</td><td data-label="最近产出" class="snapshot-result">${escapeHTML(compactText(t.last_result)||'暂无执行记录')}</td><td class="action-cell"><button class="icon-button" data-auto-detail="${escapeHTML(t.id)}" aria-label="查看任务进展">${icon('arrow')}</button></td></tr>`;}).join(''):emptyRow(5,'暂无 AI 任务'));
-  const enabled=state.settings.enabled,schedule=(state.task_schedules||[]).find(s=>s.id==='nightly-scan');$('#enabled-badge').textContent=enabled?'已开启':'已关闭';$('#enabled-badge').className='badge '+(enabled?'good':'');$('#next-scan').textContent=enabled&&schedule?.enabled?'下次 '+dateShort(schedule.next_at)+(schedule?' · 每天 '+scanTimes(schedule).join('、'):''):'未启用';$('#scan-summary').textContent=`回看 ${state.settings.lookback_hours} 小时对话、${state.settings.mail_lookback_days} 天邮件 · 关注未来 ${state.settings.horizon_hours} 小时`;
-  const busy=state.busy||(state.work_tasks||[]).some(t=>t.action==='scan'&&['ready','running'].includes(t.status));for(const id of ['preview','apply','open-check'])$('#'+id).disabled=busy;
+  checkLinks();
+  const rows=attentionRows(),i=state.inspection,view=inspectionState(i);
+  // Tile 1 - what needs you
+  const problems=rows.filter(r=>r.level==='bad').length,decide=rows.filter(r=>r.kind==='decide').length,waiting=rows.length-problems-decide;
+  paint('#kpi-attention',tile('需要你处理',rows.length,rows.length?`<span class="legend">${problems?legendDot('bad','异常',problems):''}${decide?legendDot('warn','待决定',decide):''}${waiting?legendDot('warn','待处理',waiting):''}</span>`:'<span class="legend"><span class="legend-item"><i class="swatch ok"></i>一切正常</span></span>',rows.length?'点击查看列表':'没有需要你处理的事','项'));
+  $('#kpi-attention').classList.toggle('is-alert',problems>0);
+  // Tile 2 - follow-ups split by how they are covered
+  const following=state.items.filter(x=>x.is_following),need=following.filter(x=>x.needs_decision).length,planned=following.filter(x=>!x.needs_decision&&x.next_reminder_at).length,bare=following.length-need-planned;
+  paint('#kpi-items',tile('跟进中事项',following.length,segmentBar([{label:'已安排提醒',value:planned,cls:'accent'},{label:'等你决定',value:need,cls:'warn'},{label:'未安排',value:bare,cls:'rest'}]),`<span class="legend">${legendDot('accent','已安排',planned)}${legendDot('warn','待决定',need)}${legendDot('rest','未安排',bare)}</span>`,'项'));
+  // Tile 3 - load over the next 7 days
+  const week=weekColumns(),next=agendaEvents().all[0];
+  paint('#kpi-week',tile('未来 7 天',week.total,week.markup,next?`下一项 ${dateShort(next.time)}`:'暂无安排','项'));
+  // Tile 4 - 检查待办 health
+  paint('#kpi-inspection',`<span class="kpi-label">检查待办</span><span class="kpi-value kpi-state"><i class="swatch ${view.level==='good'?'ok':view.level||'rest'}"></i>${escapeHTML(view.label)}</span><span class="kpi-viz">${runStrip(i)}</span><span class="kpi-foot">${i?.retry_at?dateShort(i.retry_at)+' 自动重试':i?.next_at?'下次 '+dateShort(i.next_at):'未安排'}</span>`);
+  $('#kpi-inspection').classList.toggle('is-alert',view.level==='bad');
+  // Lists
+  sizeMarks($('#overview'));
+  $('#attention-panel').classList.toggle('is-clear',!rows.length);
+  $('#attention-count').textContent=rows.length?`${rows.length} 项`:'';
+  paint('#attention-list',rows.length?rows.map(x=>`<div class="attention-row ${x.level}"${x.tip?` title="${escapeHTML(x.tip)}"`:''}><span class="state-dot ${x.level}" aria-hidden="true"></span><b class="attention-title">${escapeHTML(x.title)}</b><span class="attention-detail">${escapeHTML(x.detail)}</span>${x.action}</div>`).join(''):'<p class="attention-clear"><span class="state-dot good" aria-hidden="true"></span>一切正常，没有需要你处理的事。</p>');
+  paint('#upcoming-list',agendaMarkup(agendaEvents()));
+  // AI tasks as a meter list: name, batch progress, rounds, state
+  const rank=t=>t.status==='waiting_user'?0:t.status==='running'?1:2,tasks=[...(state.auto?.tasks||[])].sort((a,b)=>rank(a)-rank(b)||String(b.updated_at).localeCompare(String(a.updated_at))).slice(0,5);
+  $('.ai-meters').hidden=!tasks.length;
+  queueMicrotask(()=>sizeMarks($('#ai-meters')));
+  paint('#ai-meters',tasks.map(t=>{const p=batchProgress(t);return `<div class="meter-row${t.status==='waiting_user'?' needs-you':''}">${titleButton('auto-detail',t.id,t.title)}<span class="meter" role="img" aria-label="本批次 ${p.done}/${p.total} 轮"><i data-w="${p.percent}"></i></span><span class="meter-figure">${p.done}/${p.total}</span>${autoBadge(t)}</div>`;}).join(''));
 }
 const itemRequests=new Map();
 let scopedExecutions=null;
@@ -86,11 +165,9 @@ function followingBadge(item){return badge(item.status,item.is_completed?'已完
 function itemControl(item){const action=item.is_following?'complete':'reopen';return `<button class="button ${item.is_following?'secondary':'quiet'} compact item-control" data-item-action="${action}" data-item-id="${escapeHTML(item.item_id)}" aria-label="${item.is_following?'标记完成':'恢复跟进'}：${escapeHTML(item.title)}">${item.is_following?'<span class="completion-circle"></span>标记完成':'恢复跟进'}</button>`;}
 function renderItems(){
   const query=$('#item-search').value.toLowerCase(),filter=$('#item-filter').value;
-  const stats=[['following','跟进中',state.items.filter(x=>x.is_following).length],['completed','已完成',state.items.filter(x=>x.is_completed).length],['all','全部事项',state.items.length]];
-  paint('#item-timing-summary',stats.map(([key,label,count])=>`<button class="timing-chip ${key} ${filter===key?'selected':''}" data-item-state="${key}"><span>${label}</span><strong>${count}</strong></button>`).join(''));
-  const rows=state.items.filter(x=>[x.title,x.source,x.progress_note].join(' ').toLowerCase().includes(query)).filter(x=>filter==='all'||(filter==='following'?x.is_following:x.is_completed)).sort((a,b)=>Number(b.is_following)-Number(a.is_following)||(a.next_reminder_at||'9999').localeCompare(b.next_reminder_at||'9999'));
+  const rows=state.items.filter(x=>[x.title,x.source,x.progress_note].join(' ').toLowerCase().includes(query)).filter(x=>filter==='all'||(filter==='following'?x.is_following:x.is_completed)).sort((a,b)=>Number(b.is_following)-Number(a.is_following)||Number(b.needs_decision)-Number(a.needs_decision)||(a.next_reminder_at||'9999').localeCompare(b.next_reminder_at||'9999'));
   $('#item-count').textContent=`${rows.length} 项`;
-  paint('#items-body',rows.length?rows.map(x=>`<tr class="${x.is_completed?'item-completed':''}"><td>${titleButton('item',x.item_id,x.title)}${x.reminder_sync_pending?'<span class="sync-note">提醒变更待同步</span>':''}</td><td data-label="跟进状态">${followingBadge(x)}</td><td data-label="下次提醒" class="numeric-date">${x.next_reminder_at?dateShort(x.next_reminder_at):x.is_following?'尚无后续安排':'已停止'}</td><td data-label="事项日期" class="numeric-date">${x.deadline?dateShort(x.deadline):'—'}</td><td class="item-action-cell">${itemControl(x)}</td><td class="action-cell">${rowButton('item',x.item_id)}</td></tr>`).join(''):emptyRow(6,filter==='completed'?'暂无已完成事项':'没有匹配的事项'));
+  paint('#items-body',rows.length?rows.map(x=>`<tr class="${x.is_completed?'item-completed':''}"><td>${titleButton('item',x.item_id,x.title)}${x.reminder_sync_pending?'<span class="sync-note">提醒变更待同步</span>':''}</td><td data-label="跟进状态">${followingBadge(x)}</td><td data-label="下次提醒" class="numeric-date">${x.next_reminder_at?dateShort(x.next_reminder_at):x.is_following?'<span class="unscheduled" title="没有后续提醒，容易被遗忘">未安排</span>':'已停止'}</td><td data-label="事项日期" class="numeric-date">${x.deadline?dateShort(x.deadline):'—'}</td><td class="item-action-cell">${itemControl(x)}</td><td class="action-cell">${rowButton('item',x.item_id)}</td></tr>`).join(''):emptyRow(6,filter==='completed'?'暂无已完成事项':'没有匹配的事项'));
 }
 function duration(run){if(!run.finished_at)return '执行中';const seconds=Math.max(0,Math.round((new Date(run.finished_at)-new Date(run.started_at))/1000));return seconds<60?seconds+' 秒':Math.floor(seconds/60)+' 分 '+seconds%60+' 秒';}
 function definitionBadge(task){if(task.active_status)return badge(task.active_status,task.active_status==='running'?'执行中':'已排队');return task.kind==='schedule'?badge(task.enabled?'scheduled':'paused',task.enabled?'已启用':'已关闭'):badge(task.status,['completed','failed','expired','cancelled'].includes(task.status)?'已结束':taskStatus(task));}
@@ -109,25 +186,25 @@ function renderWork(){
 }
 async function openDefinitionRuns(id){try{const data=await api('/api/definitions/'+encodeURIComponent(id));scopedExecutions={id,rows:data.executions.map(r=>({...r,title:data.task.title})),total:data.total};workScope=id;workTab='executions';$('#task-search').value='';updateTaskControls();show('work');renderWork();$('#detail-dialog').close();}catch(error){notice(error.message,true);}}
 function scanTimes(schedule){try{const v=Array.isArray(schedule.daily_times)?schedule.daily_times:JSON.parse(schedule.daily_times||'[]');return v.length?v:[String(schedule.daily_hour).padStart(2,'0')+':00'];}catch{return [];}}
-function scanConfigForm(t){
-  const s=state.settings,field=(name,label,min,max,unit)=>`<label>${label}<span class="input-unit"><input name="${name}" type="number" min="${min}" max="${max}" value="${escapeHTML(String(s[name]))}" required><span>${unit}</span></span></label>`;
-  return `<form id="scan-config-form" class="scan-config"><div class="scan-config-switch"><div><b>启用检查待办</b><small>关闭后到点不再检查，也不能立即执行</small></div><label class="switch"><input name="enabled" type="checkbox" aria-label="启用检查待办" ${t.enabled?'checked':''}><span></span></label></div>`+
-    `<label class="span-two">检查时刻<input name="times" type="text" value="${escapeHTML((t.daily_times||[]).join(', '))}" placeholder="09:00, 14:00, 20:00" required><small>逗号分隔，24 小时制，最多 8 个</small></label>`+
+function scanConfigForm(i){
+  const s=i.config,field=(name,label,min,max,unit)=>`<label>${label}<span class="input-unit"><input name="${name}" type="number" min="${min}" max="${max}" value="${escapeHTML(String(s[name]))}" required><span>${unit}</span></span></label>`;
+  return `<form id="scan-config-form" class="scan-config"><div class="scan-config-switch"><div><b>启用检查待办</b><small>关闭后到点不再检查，也不能立即执行</small></div><label class="switch"><input name="enabled" type="checkbox" aria-label="启用检查待办" ${i.enabled?'checked':''}><span></span></label></div>`+
+    `<label class="span-two">检查时刻<input name="times" type="text" value="${escapeHTML(i.times.join(', '))}" placeholder="09:00, 14:00, 20:00" required><small>逗号分隔，24 小时制，最多 8 个</small></label>`+
     `<div class="form-grid">${field('lookback_hours','回看对话',1,720,'小时')}${field('mail_lookback_days','回看邮件',0,14,'天')}${field('horizon_hours','关注未来',1,168,'小时')}${field('max_per_run','每轮最多安排',1,20,'条')}</div>`+
-    `<p class="field-hint">“回看对话”决定读取最近多久的 Codex、Claude 对话；“回看邮件”决定读取主邮箱和备用邮箱最近几天的收件箱，填 0 不读邮箱；“关注未来”决定检查并安排多久之内的事项。通知时段、每天上限等提醒规则在设置里，对所有提醒生效。</p>`+
-    `<div class="scan-config-foot"><span class="muted" data-scan-config-state role="status">修改后保存，下一轮检查生效</span><button class="button primary" type="submit">保存检查设置</button></div></form>`;
+    `<p class="field-hint">回看邮件填 0 则不读邮箱。通知时段、每天上限等提醒规则在设置里，对所有提醒生效。</p>`+
+    `<div class="scan-config-foot"><span class="muted" data-scan-config-state role="status"></span><button class="button primary" type="submit">保存</button></div></form>`;
 }
 async function saveScanConfig(form){
   const f=form.elements,button=form.querySelector('[type=submit]'),status=form.querySelector('[data-scan-config-state]');
   const body={id:'nightly-scan',enabled:f.enabled.checked,times:f.times.value.trim(),lookback_hours:Number(f.lookback_hours.value),mail_lookback_days:Number(f.mail_lookback_days.value),horizon_hours:Number(f.horizon_hours.value),max_per_run:Number(f.max_per_run.value)};
   button.disabled=true;status.textContent='正在保存…';
-  try{await api('/api/schedule/config',body);status.textContent='已保存';notice('检查待办设置已保存。');await refresh();definitionDetail('schedule:nightly-scan');}
+  try{await api('/api/schedule/config',body);delete form.dataset.dirty;notice('检查待办设置已保存。');await refresh();const node=$('[data-scan-config-state]');if(node)node.textContent='已保存';}
   catch(error){status.textContent=error.message;}finally{button.disabled=false;}
 }
-async function definitionDetail(id){try{
+document.addEventListener('input',event=>{const form=event.target.closest('#scan-config-form');if(form){form.dataset.dirty='1';form.querySelector('[data-scan-config-state]').textContent='有未保存的修改';}});
+async function definitionDetail(id){if(id===INSPECTION_ID){if($('#detail-dialog').open)$('#detail-dialog').close();show('inspection');return;}try{
   const data=await api('/api/definitions/'+encodeURIComponent(id)),t=data.task;
   let content=definitionBadge(t)+(t.origin?`<span class="badge">${escapeHTML(originNames[t.origin]||t.origin)}</span>`:'')+`<h3 class="detail-title">${escapeHTML(t.display_title||t.title)}</h3>`+section('这个任务做什么',paragraph(t.description))+facts([['执行方式',t.kind==='schedule'?(t.daily_times?.length?t.daily_times.join('、'):'每天 '+String(t.daily_hour).padStart(2,'0')+':00'):'单次执行'],['下次执行',t.next_at?date(t.next_at):'—'],['累计执行',t.run_count+' 次']]);
-  if(t.schedule_id==='nightly-scan')content+=section('检查设置',scanConfigForm(t));
   content+=section('读取哪些内容',paragraph(t.source_description));
   if(t.params?.sources?.length)content+=`<ul class="detail-list">${t.params.sources.map(url=>`<li>${webLink(url,url)}</li>`).join('')}</ul>`;
   if(t.params?.text)content+=section('通知原文',paragraph(t.params.text));
@@ -164,12 +241,17 @@ $('#trigger-preview').addEventListener('click',()=>triggerNow(true));
 document.addEventListener('click',event=>{const button=event.target.closest('[data-trigger-definition]');if(button)openTrigger(button.dataset.triggerDefinition);});
 
 async function executionDetail(id){return window.ExecutionRecords.open('work:'+id);}
-function renderRuns(){
-  const alerts=attention();for(const t of (state.auto?.tasks||[]))if(t.status==='running'&&t.error)alerts.push({title:t.title,error:t.error,key:'auto-detail',id:t.id});$('#attention-panel').hidden=!alerts.length;$('#count-failed').textContent=alerts.length?`· ${alerts.length}`:'';paint('#attention-list',alerts.map(x=>`<div class="alert-row"><div>${titleButton(x.key,x.id,x.title)}<p>${escapeHTML(compactText(x.error,180))}</p></div>${rowButton(x.key,x.id)}</div>`).join(''));
-
-  const filter=$('#run-filter').value,rows=state.runs.filter(r=>filter==='all'||(filter==='issues'?['failed','partial','interrupted'].includes(r.status):filter==='apply'?r.mode==='APPLY':r.mode!=='APPLY'));
-  $('#count-runs').textContent=`${rows.length} 次运行`;
-  paint('#runs-body',rows.length?rows.map(r=>`<tr><td>${titleButton('run',r.id,date(r.started_at))}</td><td data-label="模式">${r.mode==='APPLY'?'正式执行':'预览'}</td><td data-label="执行结果">${badge(r.status,r.status==='completed'?'检查完成':null)}</td><td data-label="新增提醒">${r.created_count??r.result?.created?.length??0} 条</td><td class="action-cell">${rowButton('run',r.id)}</td></tr>`).join(''):emptyRow(5,'暂无对应的运行记录'));
+const runLabels={completed:'完成',partial:'部分完成',failed:'失败',interrupted:'中断',cancelled:'已取消',paused:'已停用',running:'检查中'};
+function renderInspection(){
+  const i=state.inspection;if(!i)return;const view=inspectionState(i),latest=i.runs.find(r=>r.apply&&r.status!=='running');
+  const facts=[i.failure_streak&&latest?.error?'原因：'+compactText(latest.error,140):'',view.level==='bad'?view.line:'',i.next_at?'下次 '+dateShort(i.next_at):'',i.times.length?'每天 '+i.times.join('、'):''].filter(Boolean).join(' · ');
+  paint('#inspection-status',`<div class="inspection-summary">${badge(levelStatus[view.level]||'',view.label)}<h2>${escapeHTML(view.level==='bad'?'最近的检查没有成功，事项可能有遗漏':view.line)}</h2><p>${escapeHTML(facts)}</p></div><div class="inspection-actions"><button class="button primary" data-trigger-definition="${INSPECTION_ID}" ${i.enabled&&!i.running&&!i.retry_at?'':'disabled'}>立即检查</button></div>`);
+  $('#inspection-sources-at').textContent=i.sources_at?'来自 '+dateShort(i.sources_at)+' 的检查':'';
+  paint('#inspection-sources',i.sources.length?i.sources.map(x=>`<li class="source-item"><span class="state-dot ${x.ok?'good':'bad'}" aria-hidden="true"></span><span class="source-name">${escapeHTML(x.label)}</span><span class="source-state${x.ok?'':' bad'}" title="${escapeHTML(x.error)}">${x.ok?'读取成功':escapeHTML(compactText(x.error||'读取失败',60))}</span></li>`).join(''):`<li>${empty('还没有读取记录')}</li>`);
+  if(!$('#scan-config-form')?.dataset.dirty)paint('#inspection-config',scanConfigForm(i));
+  const filter=$('#run-filter').value,rows=i.runs.filter(r=>filter==='all'||(filter==='issues'?['failed','partial','interrupted'].includes(r.status):filter==='apply'?r.apply:!r.apply));
+  $('#count-runs').textContent=`最近 ${i.runs.length} 次检查`+(i.run_count>i.runs.length?` / 共 ${i.run_count} 次`:'');
+  paint('#runs-body',rows.length?rows.map(r=>`<tr><td class="numeric-date">${titleButton('run',r.id,date(r.started_at))}${r.apply?'':'<span class="badge">预览</span>'}</td><td data-label="结果">${badge(r.status,runLabels[r.status])}</td><td data-label="说明" class="run-note">${escapeHTML(r.error?compactText(r.error,120):r.summary||'—')}</td><td class="action-cell">${rowButton('run',r.id)}</td></tr>`).join(''):emptyRow(4,'没有对应的检查记录'));
 }
 function modelLabel(id){return (state?.model_policy?.options||[]).find(m=>m.id===id)?.label||id||'尚未执行';}
 function updateModelPreview(){const f=$('#settings-form').elements,enabled=f.fallback_enabled.checked,primary=f.model.value,one=$('#fallback-model-1'),two=$('#fallback-model-2'),list=[one.value,two.value].filter(Boolean);one.disabled=two.disabled=!enabled;one.setCustomValidity(enabled&&one.value===primary?'备用模型不能与首选模型重复':'');two.setCustomValidity(enabled&&two.value&&(two.value===primary||two.value===one.value)?'备用模型不能重复':'');$('#model-chain-preview').textContent=enabled?[primary,...list].join(' → '):'自动降级已关闭，仅使用首选模型。';}
@@ -180,7 +262,7 @@ function renderModelSettings(){
 }
 function render(){
   if(!state)return;
-  const draw={overview:renderOverview,work:renderWork,auto:renderAuto,items:renderItems,runs:renderRuns,settings:renderModelSettings};
+  const draw={overview:renderOverview,work:renderWork,auto:renderAuto,items:renderItems,inspection:renderInspection,settings:renderModelSettings};
   draw[currentView]?.();renderTunnel();
   if(currentView==='settings'&&!dirty&&!saving){
     for(const [key,value] of Object.entries(state.settings)){const field=$('#settings-form').elements.namedItem(key);if(field){if(field.type==='checkbox')field.checked=value;else field.value=value;}}
@@ -202,7 +284,7 @@ function listMarkup(rows,resolve){return `<ul class="detail-list">${rows.map(x=>
 function itemTitle(id){return state.items.find(i=>i.item_id===id)?.title||'相关事项';}
 async function runDetail(id){try{
   const r=await api('/api/runs/'+encodeURIComponent(id)),result=r.result||{},sources=Object.entries(r.sources||{});
-  let content=detailHeader(r.mode==='APPLY'?'检查待办':'检查待办（预览）',r.status,r.status==='completed'?'检查完成':null);
+  let content=detailHeader(r.mode==='APPLY'?'检查待办':'检查待办（预览）',r.status,runLabels[r.status]);
   content+=facts([['开始时间',date(r.started_at)],['结束时间',r.finished_at?date(r.finished_at):'尚未结束'],['执行方式',r.mode==='APPLY'?'正式执行':'预览']]);
   content+=`<div class="detail-stats"><span><b>${result.candidates?.length||0}</b>候选事项</span><span><b>${result.created?.length||0}</b>新增提醒</span><span><b>${result.skipped?.length||0}</b>已跳过</span></div>`;
   if(r.error)content+=section('异常说明',paragraph(r.error));
@@ -224,7 +306,6 @@ $('#task-form').addEventListener('change',taskFields);
 $('#task-form').addEventListener('submit',async event=>{event.preventDefault();const f=event.target.elements,body={title:f.title.value.trim(),action:f.action.value,notify:f.notify.checked,request_key:taskRequestKey||(taskRequestKey=crypto.randomUUID())};if(f.when.value==='later')body.execute_at=f.execute_at.value+(f.execute_at.value.length===16?':00':'')+'+08:00';if(body.action==='query'){body.question=f.question.value.trim();body.sources=f.sources.value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);}else body.text=f.text.value;$('#create-task').disabled=true;try{const result=await api('/api/tasks/create',body);$('#task-dialog').close();event.target.reset();taskRequestKey=null;taskFields();if(taskFilter==='finished')taskFilter='active';workTab='tasks';$('#task-search').value='';updateTaskControls();show('work');await refresh();notice(result.task.status==='ready'?'任务已排队，正在准备执行。':'任务已创建，将在指定时间开始。');}catch(error){notice(error.message,true);}finally{$('#create-task').disabled=false;}});
 function updateTaskControls(){document.querySelectorAll('[data-task-filter]').forEach(n=>{const active=n.dataset.taskFilter===taskFilter;n.classList.toggle('active',active);n.setAttribute('aria-pressed',String(active));});document.querySelectorAll('[data-work-tab]').forEach(n=>{const active=n.dataset.workTab===workTab;n.classList.toggle('selected',active);n.setAttribute('aria-pressed',String(active));});}
 updateTaskControls();
-async function run(apply){$('#preview').disabled=true;$('#apply').disabled=true;try{await api('/api/run',{apply});$('#check-dialog').close();notice(apply?'检查已启动，校验后会安排飞书提醒。':'预览已启动，完成后可在运行历史查看。');await refresh();}catch(error){notice(error.message,true);$('#preview').disabled=false;$('#apply').disabled=false;}}
 $('#settings-form').addEventListener('input',()=>{dirty=true;$('#settings-save-state').textContent='有未保存的修改';});
 $('#settings-form').addEventListener('change',updateModelPreview);
 $('#settings-form').addEventListener('invalid',event=>{const parent=event.target.closest('details');if(parent)parent.open=true;},true);
@@ -246,9 +327,9 @@ async function copyText(value){
 }
 $('#tunnel-copy').addEventListener('click',async()=>{const field=$('#tunnel-url');if(!field.value)return;try{await copyText(field.value);notice('公网链接已复制。');}catch{field.focus();field.select();notice('请复制已选中的链接。');}});
 $('#menu-toggle').addEventListener('click',()=>{toggleRemote(false);window.WorkbenchNavigation.toggle();});$('#nav-close').addEventListener('click',()=>window.WorkbenchNavigation.collapse());$('#nav-scrim').addEventListener('click',()=>closeNavigation(true));
-$('#refresh').addEventListener('click',()=>refresh(true));$('#scan-config').addEventListener('click',()=>definitionDetail('schedule:nightly-scan'));$('#open-scan-config').addEventListener('click',()=>definitionDetail('schedule:nightly-scan'));document.addEventListener('submit',event=>{if(event.target.id==='scan-config-form'){event.preventDefault();saveScanConfig(event.target);}});$('#open-check').addEventListener('click',()=>$('#check-dialog').showModal());$('#preview').addEventListener('click',()=>run(false));$('#apply').addEventListener('click',()=>run(true));$('#close-dialog').addEventListener('click',()=>$('#detail-dialog').close());
+$('#refresh').addEventListener('click',()=>refresh(true));document.addEventListener('submit',event=>{if(event.target.id==='scan-config-form'){event.preventDefault();saveScanConfig(event.target);}});$('#close-dialog').addEventListener('click',()=>$('#detail-dialog').close());
 for(const id of ['task-search','item-search'])$('#'+id).addEventListener('input',()=>{if(state)({ 'task-search':renderWork,'item-search':renderItems})[id]();});
-$('#item-filter').addEventListener('change',()=>{if(state)renderItems();});$('#task-scope').addEventListener('change',async event=>{workScope=event.target.value;if(workScope==='all'){scopedExecutions=null;renderWork();}else await openDefinitionRuns(workScope);});$('#run-filter').addEventListener('change',()=>{if(state)renderRuns();});
+$('#item-filter').addEventListener('change',()=>{if(state)renderItems();});$('#task-scope').addEventListener('change',async event=>{workScope=event.target.value;if(workScope==='all'){scopedExecutions=null;renderWork();}else await openDefinitionRuns(workScope);});$('#run-filter').addEventListener('change',()=>{if(state)renderInspection();});
 document.addEventListener('keydown',event=>{
   if(event.key!=='Tab'||!document.body.classList.contains('nav-open'))return;
   const nodes=[...$('#navigation').querySelectorAll('a[href],button:not(:disabled),summary')]
@@ -263,6 +344,7 @@ document.addEventListener('click',async event=>{
   if(!event.target.closest('.remote-wrapper'))toggleRemote(false);
   const close=event.target.closest('[data-close]');if(close){$('#'+close.dataset.close).close();return;}
   const nav=event.target.closest('.nav[data-view],.section-link[data-view],.brand[data-view],[data-go]');if(nav){if(nav.tagName==='A'&&(event.metaKey||event.ctrlKey||event.shiftKey||event.altKey||event.button!==0))return;event.preventDefault();show(nav.dataset.view||nav.dataset.go);return;}
+  const scroll=event.target.closest('[data-scroll]');if(scroll){$('#'+scroll.dataset.scroll)?.scrollIntoView({behavior:'smooth',block:'start'});return;}
   if(event.target.closest('[data-new-task]')){openTask();return;}
   const filter=event.target.closest('[data-task-filter]');if(filter){taskFilter=filter.dataset.taskFilter;try{localStorage.setItem('dafeiyu.task-filter',taskFilter);}catch{}updateTaskControls();if(state)renderWork();return;}
   const tab=event.target.closest('[data-work-tab]');if(tab){workTab=tab.dataset.workTab;workScope='all';scopedExecutions=null;$('#task-search').value='';updateTaskControls();if(state)renderWork();return;}
@@ -277,8 +359,10 @@ function judgeDeliveryText(q){const s=q.feishu_delivery?.status;return ({sent:'�
 function progressExcerpt(t){const text=plainResult(t.last_result);return text?text.replace(/^本轮进展\s*/,'').replace(/\s+/g,' ').slice(0,240):'还没有执行记录。开始后，每轮的实际产物与下一步会保存在这里。';}
 function nextStep(t){if(t.status==='waiting_user')return '请回复飞书评判者卡片，或打开进展回答待决问题。';if(t.judge_next_prompt)return t.judge_next_prompt.slice(0,160);const text=plainResult(t.last_result),match=text.match(/(?:下一步(?:可执行)?|下一项[^\n]*?任务)[：:\s]*\n?([\s\S]*)/);return match?match[1].replace(/\s+/g,' ').trim().slice(0,160):'下一轮承接原目标和已有进展，确认并执行尚未完成的工作。';}
 function renderAuto(){
-  const rows=state.auto?.tasks||[];
-  paint('#auto-body',rows.length?rows.map(t=>{const progress=batchProgress(t),turns=(state.auto.turns||[]).filter(r=>r.task_id===t.id&&r.round>(t.batch_start_round||0)),failed=turns.filter(r=>r.status==='failed').length;return `<article class="auto-task-card"><div class="auto-card-head"><span class="feature-icon violet">${icon('refresh')}</span>${autoBadge(t)}</div><h2>${titleButton('auto-detail',t.id,t.title)}</h2><p class="auto-model">${escapeHTML(modelLabel(t.active_model||t.model))}${t.active_model&&t.active_model!==t.model?' · 已降级':''}</p><p class="auto-cwd" title="${escapeHTML(t.cwd)}">${escapeHTML(t.cwd.split(/[\\/]/).filter(Boolean).slice(-2).join(' / '))}</p><div class="batch-heading"><span>${progress.label}</span><span>${progress.percent}%</span></div><progress max="${progress.total}" value="${progress.done}" aria-label="本批次已尝试 ${progress.done} 轮，共 ${progress.total} 轮"></progress><div class="auto-progress"><span class="eyebrow">最近一轮进展</span><p>${escapeHTML(progressExcerpt(t))}</p></div><div class="next-step"><span>下一步</span><p>${escapeHTML(nextStep(t))}</p></div>${t.error?`<p class="inline-error">${escapeHTML(t.error.slice(0,180))}</p>`:''}<div class="auto-card-foot"><span class="sub">累计 ${t.rounds} 轮${failed?` · 本批次 ${failed} 轮失败`:''}</span><div>${autoControl(t)}<button class="button secondary compact" data-auto-detail="${escapeHTML(t.id)}">查看进展${icon('arrow')}</button></div></div></article>`;}).join(''):empty('从一个明确的目标开始','新建 AI 任务，选择本次执行轮数。每轮承接上一轮进展，产物与下一步随时可查。'));
+  const rank=t=>t.status==='waiting_user'?0:t.status==='running'?1:2;
+  const rows=[...(state.auto?.tasks||[])].sort((a,b)=>rank(a)-rank(b)||String(b.updated_at).localeCompare(String(a.updated_at)));
+  paint('#auto-body',rows.length?rows.map(t=>{const progress=batchProgress(t),turns=(state.auto.turns||[]).filter(r=>r.task_id===t.id&&r.round>(t.batch_start_round||0)),failed=turns.filter(r=>r.status==='failed').length,waiting=t.status==='waiting_user',folder=t.cwd.split(/[\\/]/).filter(Boolean).slice(-1)[0]||t.cwd;
+    return `<article class="auto-task-card${waiting?' needs-you':''}"><div class="auto-card-head">${autoBadge(t)}<span class="auto-meta" title="${escapeHTML(t.cwd)}">${escapeHTML(modelLabel(t.active_model||t.model))}${t.active_model&&t.active_model!==t.model?'（已降级）':''} · ${escapeHTML(folder)}</span></div><h2>${titleButton('auto-detail',t.id,t.title)}</h2><div class="batch-heading"><span>${progress.label}</span><span>累计 ${t.rounds} 轮</span></div><progress max="${progress.total}" value="${progress.done}" aria-label="本批次已尝试 ${progress.done} 轮，共 ${progress.total} 轮"></progress><div class="next-step${waiting?' is-you':''}"><span>${waiting?'需要你':'下一步'}</span><p>${escapeHTML(nextStep(t))}</p></div>${failed?`<p class="inline-warn">本批次有 ${failed} 轮失败</p>`:''}${t.error?`<p class="inline-error">${escapeHTML(t.error.slice(0,180))}</p>`:''}<details class="auto-progress"><summary>最近一轮进展</summary><p>${escapeHTML(progressExcerpt(t))}</p></details><div class="auto-card-foot">${autoControl(t)}<button class="button secondary compact" data-auto-detail="${escapeHTML(t.id)}">查看进展${icon('arrow')}</button></div></article>`;}).join(''):empty('从一个明确的目标开始','新建 AI 任务，选择本次执行轮数。每轮承接上一轮进展，产物与下一步随时可查。'));
 }
 function autoControl(t){return ['running','waiting_user'].includes(t.status)?`<button class="button secondary compact" data-auto-action="stop" data-auto-id="${escapeHTML(t.id)}">停止</button>`:`<button class="button primary compact" data-auto-batch="${escapeHTML(t.id)}" ${t.child_pid?'disabled':''}>${t.child_pid?'正在停止':'再执行一批'}</button>`;}
 let autoDetailRevision=0;
@@ -325,7 +409,7 @@ document.addEventListener('click',async event=>{
 });
 function routeView(url=new URL(location.href)){
   const view=url.pathname==='/fish'?'fish':url.searchParams.get('view')||url.searchParams.get('fish')||'overview';
-  return names[view]?view:view==='execution'?'activity':'overview';
+  return names[view]?view:view==='execution'?'activity':view==='runs'?'inspection':'overview';
 }
 let locationRevision=0;
 async function openLocation(value,navigate=false){
@@ -348,7 +432,7 @@ async function openLocation(value,navigate=false){
 window.addEventListener('popstate',()=>openLocation(new URL(location.href)));
 window.Workbench={show,openLink:url=>openLocation(url,true)};
 document.addEventListener('DOMContentLoaded',()=>openLocation(new URL(location.href)));
-$('#confirm-ok').addEventListener('click',()=>$('#confirm-dialog').close('ok'));$('#confirm-cancel').addEventListener('click',()=>$('#confirm-dialog').close('cancel'));show(routeView(),false);taskFields();refresh();setInterval(()=>{if(!document.hidden&&['overview','work','auto','items','runs','settings'].includes(currentView))refresh();},5000);
+$('#confirm-ok').addEventListener('click',()=>$('#confirm-dialog').close('ok'));$('#confirm-cancel').addEventListener('click',()=>$('#confirm-dialog').close('cancel'));show(routeView(),false);taskFields();refresh();setInterval(()=>{if(!document.hidden&&['overview','work','auto','items','inspection','settings'].includes(currentView))refresh();},5000);
 
 const judgeAnswerKeys=new Map();
 document.addEventListener('submit',async event=>{

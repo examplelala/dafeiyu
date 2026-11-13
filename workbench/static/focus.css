@@ -1,0 +1,147 @@
+/* Overview, 检查待办 and the slimmed lists: show what needs attention, keep the rest quiet.
+   Chart colors (validated for color-vision deficiency): accent blue = done / scheduled,
+   amber = waiting on you, red = failed, gray = not set. Amber and red never sit side by side. */
+:root{--state-good:#586bb1;--state-warn:#b07d2c;--state-bad:#c4534f;--state-rest:#d3d9e6;--warn-tint:#fbf6ec;--bad-tint:#fcf3f2;--accent-pale:#bcc6e8}
+
+/* Shared marks */
+.state-dot,.swatch{display:inline-block;flex:0 0 8px;width:8px;height:8px;border-radius:50%;background:var(--state-rest)}
+.state-dot.good,.swatch.ok,.swatch.accent{background:var(--state-good)}
+.state-dot.warn,.swatch.warn{background:var(--state-warn)}
+.state-dot.bad,.swatch.bad{background:var(--state-bad)}
+.swatch.rest{background:var(--state-rest)}
+
+/* KPI tiles: one number, one small chart, one line */
+.kpi-row{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;margin-bottom:var(--content-gap,20px)}
+.kpi-tile{display:grid;grid-template-rows:auto auto 1fr auto;align-items:start;gap:6px;min-width:0;min-height:164px;padding:18px 20px 16px;border:1px solid var(--line);border-radius:var(--panel-radius,14px);background:var(--surface);color:var(--ink);text-align:left;font:inherit;cursor:pointer;transition:border-color .15s,box-shadow .15s}
+.kpi-tile:hover{border-color:#cfd7ef;box-shadow:0 4px 16px #29344e0a}
+.kpi-tile.is-alert{border-color:#efcfcd;background:linear-gradient(var(--bad-tint),var(--surface) 70%)}
+.kpi-label{font-size:12px;color:var(--muted)}
+.kpi-value{font-size:32px;font-weight:600;line-height:1.2;letter-spacing:-.02em;color:var(--ink)}
+.kpi-value small{margin-left:5px;font-size:12px;font-weight:400;letter-spacing:0;color:var(--muted)}
+.kpi-state{display:flex;align-items:center;gap:9px;font-size:22px;line-height:1.45}
+.kpi-state .swatch{flex-basis:10px;width:10px;height:10px}
+.kpi-viz{align-self:end;display:flex;align-items:flex-end;min-height:30px;min-width:0}
+.kpi-foot{font-size:11px;color:var(--muted);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.legend{display:flex;flex-wrap:wrap;gap:4px 12px}
+.legend-item{display:inline-flex;align-items:center;gap:5px;font-size:11px;color:var(--muted);white-space:nowrap}
+.legend-item b{font-weight:550;color:var(--ink)}
+.kpi-viz .legend-item{font-size:12px}
+/* thin segmented bar: 8px, rounded ends, 2px surface gaps */
+.segment-bar{display:flex;gap:2px;width:100%;height:8px;margin-bottom:4px}
+.segment-bar i{display:block;min-width:6px;border-radius:4px;background:var(--state-rest)}
+.segment-bar .accent{background:var(--state-good)}.segment-bar .warn{background:var(--state-warn)}
+/* 7-day columns: one series, today emphasized */
+.week-chart{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;width:100%}
+.week-col{position:relative;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;height:62px;padding-bottom:17px}
+.week-col:before{content:'';position:absolute;left:0;right:0;bottom:17px;height:1px;background:var(--line)}
+.week-col i{display:block;width:min(100%,16px);border-radius:4px 4px 0 0;background:var(--accent-pale)}
+.week-col.today i{background:var(--state-good)}
+.week-col em{position:absolute;bottom:0;font-style:normal;font-size:10px;line-height:15px;color:var(--muted)}
+.week-col.today em{color:var(--ink);font-weight:550}
+/* recent checks, oldest to newest; hollow = preview */
+.run-strip{display:flex;align-items:stretch;gap:3px;width:100%;height:26px}
+.run-strip i{flex:1 1 0;max-width:12px;border-radius:3px;background:var(--state-rest)}
+.run-strip .ok{background:var(--state-good)}.run-strip .bad{background:var(--state-bad)}
+.run-strip .preview{background:transparent;box-shadow:inset 0 0 0 1.5px var(--state-rest)}
+.run-strip .ok.preview{box-shadow:inset 0 0 0 1.5px var(--state-good)}.run-strip .bad.preview{box-shadow:inset 0 0 0 1.5px var(--state-bad)}
+.run-strip.empty{font-size:11px;color:var(--muted);align-items:center}
+
+/* 需要你处理 + 接下来: one line per entry */
+.overview-grid{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:var(--content-gap,20px);align-items:start;margin-bottom:var(--content-gap,20px)}
+.attention-list,.agenda{padding:0 0 8px}
+.attention-row{display:grid;grid-template-columns:8px minmax(0,max-content) minmax(0,1fr) auto;align-items:center;gap:12px;padding:10px 22px;border-top:1px solid var(--line)}
+.attention-title{font-size:13px;font-weight:550;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.attention-detail{font-size:12px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.attention-row.bad .attention-detail{color:var(--state-bad)}
+.attention-clear{display:flex;align-items:center;gap:10px;padding:4px 22px 18px;font-size:13px;color:var(--muted)}
+.attention-panel.is-clear .panel-head{padding-bottom:10px}
+.agenda-day{padding:10px 22px 4px;font-size:11px;color:var(--muted);font-weight:500;border-top:1px solid var(--line)}
+.agenda-day:first-child{border-top:0;padding-top:0}
+.agenda-row{display:grid;grid-template-columns:44px minmax(0,1fr) auto;align-items:center;gap:12px;padding:7px 22px}
+.agenda-time{font-size:13px;color:var(--accent-strong,#455899);font-weight:550;font-variant-numeric:tabular-nums}
+.agenda-main{min-width:0}
+.agenda-main .record-title,.meter-row .record-title{width:100%;max-width:100%}
+.agenda-main .record-title{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;font-weight:450}
+.agenda-tag{font-size:11px;color:var(--muted);padding:0 7px;border-radius:5px;background:var(--accent-tint,#f2f4fc);white-space:nowrap}
+.agenda-note{padding:0 22px 4px;font-size:12px;color:var(--muted)}
+
+/* AI tasks as a meter list */
+.meter-list{padding:0 0 8px}
+.meter-row{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(90px,1fr) 60px 116px;align-items:center;gap:16px;padding:10px 22px;border-top:1px solid var(--line)}
+.meter-row .record-title{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;font-weight:450}
+.meter-row>.badge{justify-self:end}
+.meter-row.needs-you{background:var(--warn-tint)}
+.meter{display:block;height:6px;border-radius:3px;background:#e6eaf5;overflow:hidden}
+.meter i{display:block;height:100%;border-radius:3px;background:var(--state-good)}
+.meter-figure{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums;text-align:right}
+
+/* 检查待办 page */
+.inspection-hero{margin-bottom:var(--content-gap,20px)}
+.inspection-status{display:flex;align-items:center;justify-content:space-between;gap:20px;padding:22px}
+.inspection-summary{min-width:0}
+.inspection-summary h2{margin:10px 0 4px;font-size:16px;font-weight:600;color:var(--ink);line-height:1.6}
+.inspection-summary p{font-size:12px;color:var(--muted);line-height:1.8;overflow-wrap:anywhere}
+.inspection-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:var(--content-gap,20px);margin-bottom:var(--content-gap,20px);align-items:start}
+.source-list{list-style:none;margin:0;padding:0 0 10px}
+.source-item{display:flex;align-items:center;gap:12px;padding:9px 22px;border-top:1px solid var(--line);font-size:13px}
+.source-name{flex:0 0 auto;color:var(--ink)}
+.source-state{margin-left:auto;font-size:12px;color:var(--muted);text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.source-state.bad{color:var(--state-bad)}
+.inspection-config{padding:0 22px 20px}
+.inspection-config .scan-config{display:grid;gap:14px}
+.inspection-config .field-hint{margin:0}
+#inspection .inspection-config .form-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+.runs-table th:first-child{width:190px}.runs-table th:nth-child(2){width:110px}.runs-table th:last-child{width:56px}
+.runs-table td:first-child{white-space:nowrap}.runs-table td:first-child .badge{margin-left:8px}
+.run-note{font-size:12px;color:var(--muted)}
+
+/* Lists */
+.unscheduled{font-size:12px;color:var(--state-warn)}
+.retry-note{display:inline-block;margin-right:6px;padding:0 6px;border-radius:5px;background:var(--warn-tint);color:var(--state-warn);font-size:11px}
+
+/* AI task cards: state, what's next, problems; the progress text is folded */
+.auto-task-card.needs-you{border-color:#ead9b8;box-shadow:0 0 0 1px #f2e6cf inset}
+.auto-card-head{gap:12px}
+.auto-meta{min-width:0;font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.next-step.is-you{background:var(--warn-tint)}
+.next-step.is-you>span{color:var(--state-warn);font-weight:550}
+.inline-warn{margin-top:10px;font-size:12px;color:var(--state-warn)}
+details.auto-progress{margin-top:12px}
+details.auto-progress summary{cursor:pointer;font-size:12px;color:var(--muted);list-style:none}
+details.auto-progress summary::-webkit-details-marker{display:none}
+details.auto-progress summary:before{content:'›';display:inline-block;width:14px;transition:transform .15s}
+details.auto-progress[open] summary:before{transform:rotate(90deg)}
+details.auto-progress p{min-height:0;-webkit-line-clamp:6}
+.auto-card-foot{justify-content:flex-end}
+
+@media(max-width:1180px){
+  .kpi-row{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:960px){
+  .overview-grid,.inspection-grid{grid-template-columns:1fr}
+}
+@media(max-width:760px){
+  .kpi-row{gap:12px}
+  .kpi-tile{min-height:150px;padding:15px 16px 14px}
+  .kpi-value{font-size:28px}
+  .attention-row{grid-template-columns:8px minmax(0,1fr) auto;padding:10px 16px}
+  .attention-detail{display:none}
+  .agenda-row,.meter-row{padding-left:16px;padding-right:16px}
+  .meter-row{grid-template-columns:minmax(0,1fr) 60px auto;gap:10px}
+  .meter-row>.badge{justify-self:auto}
+  .meter-row .meter-figure{display:none}
+  .agenda-day,.agenda-note{padding-left:16px;padding-right:16px}
+  .inspection-status{flex-direction:column;align-items:flex-start;padding:18px 16px}
+  .source-item{padding:9px 16px}
+  .inspection-config{padding-left:16px;padding-right:16px}
+  .runs-table th:first-child{width:auto}
+}
+@media(max-width:520px){
+  .kpi-row{gap:10px}
+  .kpi-tile{min-height:136px;padding:13px 13px 12px;gap:4px}
+  .kpi-value{font-size:24px}
+  .kpi-state{font-size:17px;gap:7px}
+  .legend{gap:2px 8px}.kpi-viz .legend-item,.legend-item{font-size:10px}
+  .week-chart{gap:3px}
+  .run-strip{gap:2px;height:22px}
+}

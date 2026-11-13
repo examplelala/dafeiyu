@@ -62,7 +62,7 @@ async function detailReady(page){await page.locator('#detail-dialog[open] .execu
     page.on('pageerror',e=>errors.push(e.message));await intercept(page);
     await page.goto(origin);await ready(page);
     await page.evaluate(()=>window.spaProof='not-reloaded');
-    await page.locator('.brand').click();
+    await page.locator('.nav[data-section=chat]').click();
     await page.waitForURL('**/fish');
     assert.equal(await page.evaluate(()=>window.spaProof),'not-reloaded');
     assert.equal(await page.title(),'小鱼 · 大肥鱼');
@@ -70,7 +70,7 @@ async function detailReady(page){await page.locator('#detail-dialog[open] .execu
     await page.locator('#fish-presence').filter({hasText:'在线'}).waitFor();
     const draft='先梳理一下本周安排\n这是一段还没有发送的草稿';
     await page.locator('#fish-message').fill(draft);
-    await page.locator('.nav[data-view=work]').click();await page.locator('.brand').click();
+    await page.locator('.nav[data-view=work]').click();await page.locator('.nav[data-section=chat]').click();
     assert.equal(await page.locator('#fish-message').inputValue(),draft);
     await page.reload();await ready(page);
     assert.equal(await page.locator('#fish-message').inputValue(),draft);
@@ -119,7 +119,7 @@ async function detailReady(page){await page.locator('#detail-dialog[open] .execu
     await mobile.keyboard.press('Escape');
     assert.equal(await mobile.locator('#menu-toggle').getAttribute('aria-expanded'),'false');
     assert(!(await mobile.locator('main').evaluate(n=>n.inert)));
-    await mobile.locator('#menu-toggle').click();await mobile.locator('.brand').click();
+    await mobile.locator('#menu-toggle').click();await mobile.locator('.nav[data-section=chat]').click();
     assert.equal(await mobile.locator('#menu-toggle').getAttribute('aria-expanded'),'false');
     assert(await mobile.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     assert(!(await mobile.locator('#fish-aside').isVisible()));
@@ -138,7 +138,7 @@ async function detailReady(page){await page.locator('#detail-dialog[open] .execu
     await page.locator('#fish-latest').waitFor();await page.locator('#fish-latest').click();
     await page.waitForFunction(()=>document.querySelector('#fish-latest').hidden);
     assert.deepEqual(errors,[]);
-    console.log(JSON.stringify({brandToChat:true,consistentNames:true,spaNavigation:true,draftPersistence:true,
+    console.log(JSON.stringify({navToChat:true,consistentNames:true,spaNavigation:true,draftPersistence:true,
       composerAndIME:true,replyDraftPreserved:true,eventDeepLink:true,historyAndReload:true,copyLink:true,
       dismissWhileLoading:true,retryAfterError:true,mobileNavigationAndFocus:true,mobileEnter:true,
       mobileLayout:true,latestMessage:true,pageErrors:errors,realRequests:0}));

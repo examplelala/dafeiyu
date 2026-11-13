@@ -64,10 +64,10 @@ const state={settings:{enabled:true,model:'executor-model',fallback_enabled:fals
   await page.setViewportSize({width:375,height:850});
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true);
   await page.goto(origin+'/?view=overview');
-  const snapshot=page.locator('#overview-auto tr').first();await snapshot.waitFor();
-  assert.equal(await snapshot.locator('.snapshot-result').isVisible(),true);
-  assert.equal(await snapshot.locator('.badge').isVisible(),true);
-  assert((await snapshot.locator('.batch-number').boundingBox()).height<30);
+  // A task waiting for the user surfaces in 需要你处理, not as a table row.
+  const waiting=page.locator('#attention-list .attention-row').first();await waiting.waitFor();
+  assert.equal(await waiting.locator('[data-auto-detail]').isVisible(),true);
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true);
   assert.deepEqual(errors,[]);
   console.log('Judge UI: waiting state, exact question answer, independent model settings and mobile layout passed.');
  }finally{await browser.close();}

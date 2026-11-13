@@ -5,22 +5,22 @@
   <meta name="reminder-token" content="{{TOKEN}}">
   <title>工作台 · 大肥鱼</title>
   <link rel="icon" href="/brand.png" type="image/png">
-  <link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/dashboard.css"><link rel="stylesheet" href="/fish.css"><link rel="stylesheet" href="/theme.css"><link rel="stylesheet" href="/execution.css"><link rel="stylesheet" href="/timeline.css"><link rel="stylesheet" href="/chat-history.css"><link rel="stylesheet" href="/workspace.css"><link rel="stylesheet" href="/agent-chat.css"><script src="/navigation.js" defer></script><script src="/time-view.js" defer></script><script src="/app.js" defer></script><script src="/execution.js" defer></script><script src="/timeline.js" defer></script><script src="/fish-entry.js" defer></script><script src="/fish-markdown.js" defer></script><script src="/fish.js" defer></script><script src="/agent-chat.js" defer></script><script src="/chat-history.js" defer></script>
+  <link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/dashboard.css"><link rel="stylesheet" href="/fish.css"><link rel="stylesheet" href="/theme.css"><link rel="stylesheet" href="/execution.css"><link rel="stylesheet" href="/timeline.css"><link rel="stylesheet" href="/chat-history.css"><link rel="stylesheet" href="/workspace.css"><link rel="stylesheet" href="/focus.css"><link rel="stylesheet" href="/agent-chat.css"><script src="/navigation.js" defer></script><script src="/time-view.js" defer></script><script src="/app.js" defer></script><script src="/execution.js" defer></script><script src="/timeline.js" defer></script><script src="/fish-entry.js" defer></script><script src="/fish-markdown.js" defer></script><script src="/fish.js" defer></script><script src="/agent-chat.js" defer></script><script src="/chat-history.js" defer></script>
 </head>
 <body class="workbench-page">
 <button id="nav-scrim" class="nav-scrim" aria-label="关闭导航" tabindex="-1"></button>
 <aside class="sidebar" id="navigation">
   <div class="sidebar-head">
-  <a class="brand" href="/fish" data-view="fish" aria-label="大肥鱼 · 打开小鱼"><img src="/brand.png" width="36" height="36" alt=""><span>大肥鱼<small>个人 AI 工作台</small></span></a>
+  <a class="brand" href="/" data-view="overview" aria-label="大肥鱼 · 总览"><img src="/brand.png" width="36" height="36" alt=""><span>大肥鱼<small>个人 AI 工作台</small></span></a>
   <button id="nav-close" class="icon-button" aria-label="收起导航" title="收起导航"><span data-icon="close"></span></button>
   </div>
   <nav class="sidebar-primary" aria-label="主导航">
+    <button class="nav active" data-section="overview" data-view="overview" aria-current="page"><span data-icon="home"></span>总览</button>
     <button class="nav" data-section="chat" data-view="fish"><span data-icon="message"></span>聊天</button>
     <a class="nav" href="/tank"><span data-icon="fish"></span>鱼缸</a>
     <button class="nav" data-section="items" data-view="items"><span data-icon="check"></span>事项</button>
     <button class="nav" data-section="tasks" data-view="work"><span data-icon="play"></span>任务</button>
     <button class="nav" data-section="records" data-view="codex"><span data-icon="history"></span>记录</button>
-    <button class="nav active" data-section="overview" data-view="overview" aria-current="page"><span data-icon="home"></span>总览</button>
   </nav>
   <div class="sidebar-bottom">
     <details id="nav-tools" class="nav-tools"><summary><span data-icon="settings"></span><span>工具与设置</span><span class="nav-tools-chevron" data-icon="chevron"></span></summary>
@@ -57,13 +57,13 @@
       <button class="section-link" data-view="daxiaojie" data-agent-nav hidden><span data-icon="message"></span>大小姐</button>
     </div>
     <div class="section-links" data-section-nav="items" aria-label="事项页面" hidden>
-      <button class="section-link" data-view="items">事项</button><button class="section-link" data-view="timeline">时间线</button>
+      <button class="section-link" data-view="items">事项</button><button class="section-link" data-view="timeline">时间线</button><button class="section-link" data-view="inspection">检查待办</button>
     </div>
     <div class="section-links" data-section-nav="tasks" aria-label="任务类型" hidden>
       <button class="section-link" data-view="work">定时任务</button><button class="section-link" data-view="auto">AI 任务</button>
     </div>
     <div class="section-links" data-section-nav="records" aria-label="记录类型" hidden>
-      <button class="section-link" data-view="codex" data-history-nav>聊天记录</button><button class="section-link" data-view="activity">执行记录</button><button class="section-link" data-view="runs">事项检查记录</button>
+      <button class="section-link" data-view="codex" data-history-nav>聊天记录</button><button class="section-link" data-view="activity">执行记录</button>
     </div>
     <label id="history-source-label" class="history-source-label" hidden>来源<select id="history-source" aria-label="聊天记录来源"><option value="codex">Codex</option><option value="claude">Claude</option></select></label>
     <div id="chat-focus-slot" class="chat-focus-slot" aria-label="当前对话操作"></div>
@@ -72,17 +72,17 @@
   <div class="page-head"><div><p class="eyebrow" id="page-eyebrow">你的个人工作空间</p><h1 id="page-title" tabindex="-1">工作台</h1><p id="page-description">重要事项、定时安排与 AI 进展，在这里汇合。</p></div><div class="page-actions"><button class="button secondary" id="page-new-auto" type="button"><span data-icon="plus"></span>新建 AI 任务</button><button class="button primary" data-new-task><span data-icon="plus"></span>新建定时任务</button></div></div>
   <div id="notice" class="toast" role="status" aria-live="polite" hidden></div>
   <section id="overview" class="view">
-    <div class="metrics-grid">
-      <button class="metric-card metric-blue" data-go="items"><span class="metric-label">跟进中<span data-icon="clock"></span></span><span class="metric-value" id="metric-future">—</span><span class="metric-foot" id="metric-future-note">事项日期</span><span class="metric-track"><i id="future-share"></i></span></button>
-      <button class="metric-card metric-amber" data-go="items"><span class="metric-label">已完成<span data-icon="history"></span></span><span class="metric-value" id="metric-elapsed">—</span><span class="metric-foot">已确认结束的事项</span><span class="metric-track"><i id="elapsed-share"></i></span></button>
-      <button class="metric-card metric-green" data-go="items"><span class="metric-label">即将提醒<span data-icon="bell"></span></span><span class="metric-value" id="metric-reminders">—</span><span class="metric-foot" id="metric-reminders-note">飞书提醒</span><span class="metric-dot" aria-hidden="true"></span></button>
-      <button class="metric-card metric-violet" data-go="auto"><span class="metric-label">AI 执行轮次<span data-icon="refresh"></span></span><span class="metric-value"><span id="metric-rounds">—</span><small>轮</small></span><span class="metric-foot" id="metric-ai-note">累计尝试</span><span class="metric-dot" aria-hidden="true"></span></button>
+    <div class="kpi-row">
+      <button class="kpi-tile" type="button" data-scroll="attention-panel" id="kpi-attention"></button>
+      <button class="kpi-tile" type="button" data-go="items" id="kpi-items"></button>
+      <button class="kpi-tile" type="button" data-go="timeline" id="kpi-week"></button>
+      <button class="kpi-tile" type="button" data-go="inspection" id="kpi-inspection"></button>
     </div>
-    <div class="dashboard-grid">
-      <article class="panel activity-chart-panel"><div class="panel-head"><h2>执行活动</h2><span class="small-label">近 7 天</span></div><div class="chart-summary"><strong id="week-total">—</strong><span>次执行</span><span class="chart-legend"><i class="legend-ai"></i>AI 轮次<i class="legend-scheduled"></i>定时任务</span></div><div id="execution-chart" class="execution-chart"></div><div class="chart-foot"><span id="week-breakdown"></span><span id="week-failed"></span></div></article>
-      <article class="panel schedule-panel"><div class="panel-head"><h2>接下来的时间</h2><button class="text-button" data-go="items">全部<span data-icon="arrow"></span></button></div><div id="upcoming-list"></div><div class="scan-row"><span class="scan-icon" data-icon="clock"></span><div><b>检查待办</b><span id="next-scan"></span><small id="scan-summary" class="scan-summary"></small></div><span id="enabled-badge" class="badge"></span><button class="icon-button" id="scan-config" aria-label="检查待办设置" title="检查待办设置"><span data-icon="settings"></span></button><button class="icon-button" id="open-check" aria-label="现在检查" title="现在检查"><span data-icon="play"></span></button><span id="scan-health" hidden></span></div></article>
+    <div class="overview-grid">
+      <article class="panel attention-panel" id="attention-panel"><div class="panel-head"><h2>需要你处理</h2><span id="attention-count" class="small-label"></span></div><div id="attention-list" class="attention-list"></div></article>
+      <article class="panel agenda-panel"><div class="panel-head"><h2>接下来</h2><button class="text-button" data-go="timeline">时间线<span data-icon="arrow"></span></button></div><div id="upcoming-list" class="agenda"></div></article>
     </div>
-    <article class="panel ai-snapshot"><div class="panel-head"><h2>AI 任务</h2><button class="text-button" data-go="auto">全部任务<span data-icon="arrow"></span></button></div><div class="table-wrap"><table><thead><tr><th>任务</th><th>本批次</th><th>状态</th><th>最近产出</th><th></th></tr></thead><tbody id="overview-auto"></tbody></table></div></article>
+    <article class="panel ai-meters"><div class="panel-head"><h2>AI 任务</h2><button class="text-button" data-go="auto">全部<span data-icon="arrow"></span></button></div><div id="ai-meters" class="meter-list"></div></article>
   </section>
   <section id="fish" class="view" hidden><div class="fish-layout chat-layout"><section class="conversation chat-conversation"><div class="conversation-head"><div class="fish-identity"><img class="fish-head-avatar" src="/brand.png" alt="小鱼头像" width="48" height="48"><div><p class="eyebrow">你的日常伙伴</p><h2 class="conversation-title">小鱼</h2><p id="fish-connection">正在和桌面上的小鱼连接…</p></div></div><div class="fish-heading-actions" data-focus-slot><span class="presence" id="fish-presence"><i aria-hidden="true"></i>连接中</span><button id="fish-memory-open" type="button">我们的记忆</button></div></div><div class="message-history chat-history"><div id="fish-messages" class="messages chat-messages" role="log" aria-label="聊天记录" aria-live="polite" aria-relevant="additions text"><article class="welcome"><img class="fish-welcome-avatar" src="/brand.png" width="72" height="72" alt="小鱼头像"><h2>今天想从哪件事开始？</h2><p>聊聊近况，安排提醒，或一起推进一件事。<br>这里和桌面小鱼，始终是同一个伙伴。</p></article></div><button type="button" id="fish-latest" class="latest-message" hidden>回到最新 ↓</button></div><div id="fish-error" class="error" role="alert" hidden></div><form id="fish-chat-form" class="chat-composer"><label for="fish-message" class="sr-only">和小鱼说句话</label><textarea id="fish-message" rows="1" maxlength="2000" placeholder="聊点什么，或交给我一件事…" required></textarea><div class="composer-foot"><small id="fish-send-hint">Enter 发送 · Shift + Enter 换行</small><span id="fish-character-count" class="composer-count" hidden></span><button type="submit" id="fish-send" disabled>发送<span aria-hidden="true"> ↗</span></button></div></form><p class="chat-note">对话与桌面小鱼同步，任务进展可在执行记录中查看。</p></section>
 <button type="button" id="fish-aside-toggle" class="fish-aside-toggle" aria-expanded="false" aria-controls="fish-aside">动态与设置<span aria-hidden="true">⌄</span></button><aside class="companion-aside" id="fish-aside"><section class="panel"><div class="panel-heading"><h2>小鱼的近况</h2><span id="fish-pet-status">连接中</span></div><p class="panel-copy">任务有进展时，我会在桌面上告诉你。这里也会留下一份记录。</p><div id="fish-events" class="events" aria-label="最近动态"><p class="muted">还没有新的进展。</p></div></section><section class="panel controls"><h2>按你的节奏来</h2><button id="fish-quiet">开启安静模式</button><div><button id="fish-hide">暂时隐藏小鱼</button><button id="fish-show">叫小鱼出来</button></div><button id="fish-exit-open" class="quiet-button">退出小鱼</button><small>隐藏或退出小鱼，工作台的定时任务继续运行。</small></section></aside></div><dialog id="fish-memory-dialog" aria-labelledby="fish-memory-title"><form id="fish-memory-form"><div class="dialog-head"><div><p class="eyebrow">慢慢认识彼此</p><h2 id="fish-memory-title">我们的记忆</h2></div><button type="button" id="fish-memory-close" aria-label="关闭记忆">×</button></div><label>小鱼的名字<input name="name" maxlength="30" required></label><label>希望我怎样称呼你<input name="user_name" maxlength="30" required></label><label>希望我一直记得的事<textarea name="notes" rows="7" maxlength="6000" placeholder="喜欢的表达方式、近期目标，或者希望我记得的背景…"></textarea></label><p class="muted">这里保存长期偏好。任务状态仍以工作台记录为准；聊天历史由原版桌宠保存。</p><button type="submit" id="fish-memory-save">记好啦，保存</button><p id="fish-memory-status" role="status"></p></form></dialog>
@@ -101,20 +101,16 @@
     </article>
   </section>
   <section id="activity" class="view" hidden>
-    <p class="activity-intro">回看每次任务的实际步骤、结果与通知。运行中的记录每 5 秒更新。</p>
     <article class="panel"><div class="list-toolbar activity-toolbar"><span id="activity-count" class="muted" role="status">正在读取…</span><div class="toolbar-fields"><select id="activity-kind" aria-label="执行类型"><option value="all">全部执行</option><option value="work">定时与查询</option><option value="auto">AI 持续执行</option></select><select id="activity-status" aria-label="执行状态"><option value="all">全部状态</option><option value="running">执行中</option><option value="completed">正常结束</option><option value="issues">异常记录</option><option value="cancelled">已取消</option></select><input id="activity-search" type="search" placeholder="搜索任务名称" aria-label="搜索执行记录"><button class="button secondary compact" id="activity-refresh">刷新</button></div></div>
     <div class="table-wrap"><table><thead><tr><th>任务与结果</th><th>执行方式</th><th>开始时间</th><th>用时</th><th>状态</th><th></th></tr></thead><tbody id="activity-body"><tr><td colspan="6">正在读取执行记录…</td></tr></tbody></table></div></article>
   </section>
   <section id="auto" class="view" hidden>
-    <div class="mode-banner"><span class="feature-icon violet" data-icon="refresh"></span><div><b>设定轮数，持续推进</b><p>每轮承接进展与下一步，完成本批次后结束。关闭网页后仍会运行。</p></div><span class="mode-tag">固定轮次</span></div>
     <div id="auto-body" class="auto-grid"></div>
   </section>
   <section id="items" class="view" hidden>
-    <div id="item-timing-summary" class="timing-summary"></div>
     <article class="panel"><div class="list-toolbar"><span id="item-count" class="muted"></span><div class="toolbar-fields"><select id="item-filter" aria-label="筛选事项"><option value="following">跟进中</option><option value="completed">已完成</option><option value="all">全部事项</option></select><input id="item-search" type="search" placeholder="搜索事项" aria-label="搜索事项"></div></div><div class="table-wrap"><table><thead><tr><th>事项</th><th>跟进状态</th><th>下次提醒</th><th>事项日期</th><th>操作</th><th></th></tr></thead><tbody id="items-body"></tbody></table></div></article>
   </section>
   <section id="timeline" class="view" hidden>
-    <p class="timeline-intro">把事项截止、提醒、定时任务和周期计划放在同一条未来时间线上。这里只负责查看，操作会回到对应模块。</p>
     <article class="panel">
       <div class="list-toolbar timeline-toolbar">
         <span id="timeline-count" class="muted" role="status">正在读取…</span>
@@ -131,12 +127,19 @@
       <div id="timeline-body" class="timeline-body"><div class="timeline-loading"><span class="loading-indicator" aria-hidden="true"></span>正在整理时间线…</div></div>
     </article>
   </section>
-  <section id="runs" class="view" hidden><details id="attention-panel" class="panel issue-archive" hidden><summary><span>运行异常 <span id="count-failed"></span></span><small>任务、通知及同步异常 · 展开查看</small><span data-icon="chevron"></span></summary><div id="attention-list"></div></details><article class="panel"><div class="list-toolbar"><span id="count-runs" class="muted"></span><select id="run-filter" aria-label="筛选运行结果"><option value="all">全部运行</option><option value="issues">异常记录</option><option value="apply">正式执行</option><option value="preview">仅预览</option></select></div><div class="table-wrap"><table><thead><tr><th>运行时间</th><th>模式</th><th>执行结果</th><th>新增提醒</th><th class="action-column"></th></tr></thead><tbody id="runs-body"></tbody></table></div></article></section>
+  <section id="inspection" class="view" hidden>
+    <article class="panel inspection-hero"><div id="inspection-status" class="inspection-status"></div></article>
+    <div class="inspection-grid">
+      <article class="panel"><div class="panel-head"><h2>数据来源</h2><span id="inspection-sources-at" class="small-label"></span></div><ul id="inspection-sources" class="source-list"></ul></article>
+      <article class="panel"><div class="panel-head"><h2>检查设置</h2><span class="small-label">下一轮生效</span></div><div id="inspection-config" class="inspection-config"></div></article>
+    </div>
+    <article class="panel"><div class="list-toolbar"><span id="count-runs" class="muted"></span><select id="run-filter" aria-label="筛选检查记录"><option value="all">全部记录</option><option value="issues">只看异常</option><option value="apply">正式检查</option><option value="preview">预览</option></select></div><div class="table-wrap"><table class="runs-table"><thead><tr><th>时间</th><th>结果</th><th>说明</th><th class="action-column"></th></tr></thead><tbody id="runs-body"></tbody></table></div></article>
+  </section>
   <section id="settings" class="view" hidden>
     <form id="settings-form" class="settings-form">
       <section class="panel model-policy-panel"><div class="panel-head"><h2>模型与自动降级</h2><label class="switch"><input name="fallback_enabled" type="checkbox" aria-label="启用模型自动降级"><span></span></label></div><div class="settings-body"><div class="form-grid"><label class="span-two">首选模型<select name="model" id="primary-model" required></select></label><label>第二选择<select id="fallback-model-1" aria-label="第二选择模型"></select></label><label>第三选择<select id="fallback-model-2" aria-label="第三选择模型"></select></label><label>单次调用预算<span class="input-unit"><input name="budget_usd" type="number" min="0.01" max="100" step="0.01" required><span>USD</span></span></label></div><p class="field-hint" id="model-chain-preview"></p><p class="field-hint">限流、503 或模型不可用时依次尝试；主模型恢复后优先使用。AI 任务沿用原会话，已有任务保留原首选模型，备用顺序随设置更新。</p><p class="field-hint">预算是每次模型调用的上限，检查待办和查询任务都使用它，新建 AI 任务也以它作为默认值。</p><div id="model-cooldown-state" class="model-cooldowns"></div></div></section>
       <section class="panel"><div class="panel-head"><h2>提醒规则</h2></div><div class="settings-body"><p class="muted">对所有提醒生效：检查待办安排的提醒、事项跟进提醒都遵守这些规则。</p><div class="form-grid"><label>通知开始<span class="input-unit"><input name="notify_start_hour" type="number" min="0" max="23" required><span>时</span></span></label><label>通知结束<span class="input-unit"><input name="notify_end_hour" type="number" min="1" max="24" required><span>时</span></span></label><label>每天最多提醒<span class="input-unit"><input name="daily_limit" type="number" min="1" max="30" required><span>条</span></span></label><label>至少提前安排<span class="input-unit"><input name="min_lead_minutes" type="number" min="15" max="1440" required><span>分钟</span></span></label></div><p class="field-hint">使用 UTC+8；结束时刻不包含在通知时段内。提醒时间早于“至少提前”的事项不会安排。</p></div></section>
-      <section class="panel settings-pointer"><div class="settings-body"><p class="muted">检查待办的开关、检查时刻和检查范围（回看多久的对话、关注未来多久）在它自己的任务里设置。</p><button class="button secondary" type="button" id="open-scan-config">打开检查待办设置</button></div></section>
+      <section class="panel settings-pointer"><div class="settings-body"><p class="muted">检查待办的开关、检查时刻和检查范围在它自己的页面里设置。</p><button class="button secondary" type="button" data-go="inspection">打开检查待办</button></div></section>
       <div class="settings-save"><span id="settings-save-state" class="muted">设置已同步</span><button class="button primary" type="submit" id="save-settings">保存设置</button></div>
     </form>
     <div class="settings-form access-password-block">
@@ -161,7 +164,6 @@
 </dialog>
 <dialog id="detail-dialog" class="drawer detail-drawer" aria-labelledby="detail-title"><div class="drawer-head"><h2 id="detail-title">详情</h2><button class="icon-button" id="close-dialog" aria-label="关闭详情"><span data-icon="close"></span></button></div><div id="detail-content" class="drawer-body"></div></dialog>
 <dialog id="trigger-dialog" class="small-dialog" aria-labelledby="trigger-title"><div class="drawer-head"><h2 id="trigger-title">立即执行任务</h2><button class="icon-button" data-close="trigger-dialog" aria-label="关闭立即执行"><span data-icon="close"></span></button></div><div class="drawer-body"><h3 id="trigger-task-title"></h3><p id="trigger-task-purpose" class="detail-copy"></p><p id="trigger-task-effect" class="detail-copy"></p><p id="trigger-task-timing" class="muted"></p><div class="detail-actions"><button type="button" class="button primary" id="trigger-submit">立即执行</button><button type="button" class="button secondary" id="trigger-preview">仅预览</button></div></div></dialog>
-<dialog id="check-dialog" class="small-dialog" aria-labelledby="check-title"><div class="drawer-head"><h2 id="check-title">手动检查</h2><button class="icon-button" data-close="check-dialog" aria-label="关闭手动检查"><span data-icon="close"></span></button></div><div class="drawer-body"><p class="muted">分析开放事项，选择本次如何处理结果。</p><button id="preview" class="choice-button"><span data-icon="search"></span><span><b>预览结果</b><small>保存分析记录，供你查看。</small></span><span data-icon="arrow"></span></button><button id="apply" class="choice-button"><span data-icon="play"></span><span><b>检查并安排提醒</b><small>校验通过后，在飞书创建提醒。</small></span><span data-icon="arrow"></span></button></div></dialog>
 <dialog id="auto-dialog" class="drawer" aria-labelledby="auto-dialog-title">
   <form id="auto-form" class="drawer-form"><div class="drawer-head"><div><h2 id="auto-dialog-title">新建 AI 任务</h2><p class="muted">设定目标与轮数，在同一会话中推进。</p></div><button class="icon-button" type="button" data-close="auto-dialog" aria-label="关闭新建 AI 任务"><span data-icon="close"></span></button></div>
     <div class="drawer-body form-stack">

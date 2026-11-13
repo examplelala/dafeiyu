@@ -219,6 +219,7 @@ def get(handler, path):
              "/theme.css": ("theme.css", "text/css; charset=utf-8"),
              "/dashboard.css": ("dashboard.css", "text/css; charset=utf-8"),
              "/brand.svg": ("brand.svg", "image/svg+xml"),
+             "/focus.css": ("focus.css", "text/css; charset=utf-8"),
              "/brand.png": ("brand.png", "image/png"),
              "/tank": ("tank.html", "text/html; charset=utf-8"),
              "/tank.css": ("tank.css", "text/css; charset=utf-8"),

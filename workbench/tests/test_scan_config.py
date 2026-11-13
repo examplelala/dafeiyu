@@ -89,7 +89,8 @@ class ScanConfigTests(unittest.TestCase):
             self.assertNotIn('name="%s"' % name, form)
         for name in ('model', 'budget_usd', 'notify_start_hour', 'daily_limit', 'min_lead_minutes'):
             self.assertIn('name="%s"' % name, form)
-        self.assertIn('id="open-scan-config"', form)
+        # Settings only points to 检查待办's own page.
+        self.assertIn('data-go="inspection"', form)
 
 
 if __name__ == '__main__':

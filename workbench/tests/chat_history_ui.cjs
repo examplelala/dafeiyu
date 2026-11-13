@@ -257,7 +257,7 @@ const status={indexing:false,updated_at:'2026-11-06T21:00:00+08:00',error:'',cov
     assert(await page.locator('#codex .history-page-next').isDisabled());
     for(const viewport of [{width:1440,height:1000},{width:1024,height:768},{width:390,height:844}]){
       await page.setViewportSize(viewport);
-      for(const view of ['overview','items','timeline','work','auto','activity','runs','settings','codex','claude','fish']){
+      for(const view of ['overview','items','timeline','work','auto','activity','inspection','settings','codex','claude','fish']){
         await page.evaluate(view=>window.Workbench.show(view),view);
         await page.waitForTimeout(80);
         assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),view+' horizontal overflow at '+viewport.width);

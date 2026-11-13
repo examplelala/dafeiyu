@@ -5,7 +5,7 @@
   const toggle=document.querySelector('#menu-toggle'), close=document.querySelector('#nav-close'), handle=document.querySelector('#nav-resize');
   const mobile=matchMedia('(max-width:760px)'), key='dafeiyu.navigation.v1', defaultWidth=224, minimum=184;
   let preferredWidth=defaultWidth, collapsed=false, pointer=null;
-  const sections={chat:['fish','bailong','daxiaojie'],items:['items','timeline'],tasks:['work','auto'],records:['codex','claude','activity','runs'],overview:['overview']};
+  const sections={chat:['fish','bailong','daxiaojie'],items:['items','timeline','inspection'],tasks:['work','auto'],records:['codex','claude','activity'],overview:['overview']};
   const lastViews={chat:'fish',items:'items',tasks:'work',records:'codex',overview:'overview'};
   const sectionKey='dafeiyu.navigation.sections.v1';
   let historyView='codex';

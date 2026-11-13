@@ -5,6 +5,7 @@ import json
 from .settings import TZ, parse_time
 from .manual_trigger import definition_owner
 from . import cadence
+from . import inspection
 
 
 def item_views(store, stamp=None):
@@ -39,7 +40,7 @@ def _daily_times(schedule):
     return ['%02d:00' % int(schedule['daily_hour'])]
 
 
-def task_views(store, limit=200):
+def task_views(store, limit=200, include_inspection=True):
     with store.connect() as db:
         schedules = [dict(r) for r in db.execute('SELECT * FROM task_schedules ORDER BY title')]
         tasks = [dict(r) for r in db.execute('SELECT id,title,action,params,origin,request_key,status,execute_at,requested_for,notify FROM work_tasks ORDER BY created_at DESC')]
@@ -49,8 +50,8 @@ def task_views(store, limit=200):
     for schedule in schedules:
         key = 'schedule:' + schedule['id']
         enabled = bool(schedule['enabled'])
-        if schedule['id'] == 'nightly-scan':
-            enabled = enabled and store.settings()['enabled']
+        if schedule['id'] == inspection.SCHEDULE_ID:
+            enabled = enabled and settings['enabled']
         definitions[key] = {'id':key, 'title':schedule['title'], 'action':schedule['action'],
                             'kind':'schedule','enabled':enabled, 'status':'enabled' if enabled else 'disabled',
                             'schedule_id':schedule['id'],'daily_hour':schedule['daily_hour'],
@@ -89,7 +90,13 @@ def task_views(store, limit=200):
         definitions[key]['run_count'] += 1
         if definitions[key]['last_run'] is None:
             definitions[key]['last_run'] = run
-    return {'definitions':list(definitions.values()), 'executions':runs[:limit], 'execution_count':len(runs)}
+    result = list(definitions.values())
+    if not include_inspection:
+        # 检查待办 has its own page; the task list keeps only user-created work.
+        hidden = {d['id'] for d in result if d['action'] == inspection.ACTION}
+        result = [d for d in result if d['id'] not in hidden]
+        runs = [r for r in runs if r.get('definition_id') not in hidden and ownership.get(r['task_id']) not in hidden]
+    return {'definitions':result, 'executions':runs[:limit], 'execution_count':len(runs)}
 
 
 def execution_view(store, execution_id):
@@ -117,7 +124,7 @@ def describe_task(task, settings):
     if task['action'] == 'scan':
         apply = params.get('apply', True)
         return {
-            'display_title':'检查待办' if task.get('schedule_id')=='nightly-scan' else task['title'],
+            'display_title':inspection.display_title(task),
             'description':f"读取招聘记录、飞书任务和日历、两个 163 邮箱最近 {config['mail_lookback_days']} 天的邮件，以及最近 {config['lookback_hours']} 小时的对话，检查未来 {config['horizon_hours']} 小时内需要关注的事项。",
             'source_description':'秋招投递记录、飞书任务、飞书日历、主邮箱与备用邮箱（163，只读，验证码等敏感内容已隐藏）、Codex 与 Claude 对话，以及已有事项和提醒。',
             'effect_description':('结合已有记录去重，更新事项台账，为符合规则的事项安排飞书日历提醒；结果保存在执行记录中。' if apply else '保存分析结果供查看，不更新事项或创建提醒。'),

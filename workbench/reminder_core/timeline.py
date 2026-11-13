@@ -3,10 +3,22 @@ import datetime as dt
 
 from .settings import TZ, parse_time
 from .views import task_views
+from . import inspection
 
 MAX_DAYS = 365
 MAX_EVENTS = 500
 
+
+def _inspection_line(store):
+    """One line on how 检查待办 last went, instead of its full description."""
+    health = inspection.status(store, limit=1)
+    if health['failure_streak']:
+        return f"最近 {health['failure_streak']} 次检查失败"
+    last = health['last_success']
+    if not last:
+        return '尚未完成过检查'
+    stamp = parse_time(last['started_at']).astimezone(TZ).strftime('%m/%d %H:%M')
+    return f"上次 {stamp} 检查完成" + (' · ' + last['summary'] if last['summary'] else '')
 
 def _event(at, kind, title, *, source_id, link_kind, link_id, detail='',
            status='', action='', item_id=None):
@@ -95,10 +107,13 @@ def build(store, days=30, limit=MAX_EVENTS, stamp=None):
         item_id = task_items.get(definition.get('task_id'))
         if item_id and items.get(item_id, {}).get('status') not in ('open', 'deferred'):
             continue
+        detail = definition.get('description') or ''
+        if action == inspection.ACTION:
+            detail = _inspection_line(store)
         add(_event(
             at, kind, definition.get('display_title') or definition.get('title') or definition['id'],
             source_id=source_id, link_kind='definition', link_id=definition['id'],
-            detail=definition.get('description') or '',
+            detail=detail,
             status=definition.get('active_status') or definition.get('status') or '',
             action=action, item_id=item_id))
 

@@ -65,10 +65,11 @@ async function primary(page,section){
   await page.locator('#history-source').selectOption('claude');await current(page,'claude','records');
   await page.locator('.section-link[data-view=activity]').click();await current(page,'activity','records');
   await page.locator('[data-history-nav]').click();await current(page,'claude','records');
-  await page.locator('.section-link[data-view=runs]').click();await current(page,'runs','records');
-  await page.goBack();await current(page,'claude','records');
-  await page.goForward();await current(page,'runs','records');
-  await page.reload();await current(page,'runs','records');
+  await primary(page,'items');await current(page,'timeline','items');
+  await page.locator('.section-link[data-view=inspection]').click();await current(page,'inspection','items');
+  await page.goBack();await current(page,'timeline','items');
+  await page.goForward();await current(page,'inspection','items');
+  await page.reload();await current(page,'inspection','items');
   await primary(page,'overview');await current(page,'overview','overview');assert(await page.locator('#section-navigation').isHidden());
   await page.locator('#nav-tools summary').click();
   const manager=page.locator('.nav-external');assert(await manager.isVisible());assert.equal(await manager.getAttribute('target'),'_blank');

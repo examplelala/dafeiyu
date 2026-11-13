@@ -8,6 +8,7 @@ import re
 from pathlib import Path
 
 from .events import CliEvidence, Recorder, public_data
+from .. import inspection
 from ..settings import parse_time
 from core.infrastructure.runtime_repository import runtime
 from core.infrastructure.messaging_repository import communications
@@ -77,15 +78,18 @@ class ExecutionService:
         if not isinstance(result, dict):
             result = {}
         model = result.get('model_used') if kind == 'work' else row.get('model')
+        scan = kind == 'work' and inspection.is_inspection(row)
+        summary = inspection.result_summary(result, row['status']) if scan else             str(result.get('summary') or result.get('text') or row.get('result') or '')[:500]
         return public_data({
             'id': kind + ':' + row['id'], 'native_id': row['id'], 'kind': kind,
-            'task_id': row['task_id'], 'title': row['title'], 'status': row['status'],
+            'task_id': row['task_id'], 'title': inspection.display_title(row) if scan else row['title'],
+            'status': row['status'],
             'started_at': row['started_at'], 'finished_at': row.get('finished_at'),
             'duration_seconds': elapsed(row['started_at'], row.get('finished_at')),
             'cost_usd': row.get('cost_usd'), 'model': model,
             'backend': 'Claude Code' if kind == 'auto' else {'query': '公开来源查询', 'scan': '事项扫描', 'notify': '定时通知'}.get(row['action'], row['action']),
             'round': row.get('round'), 'error': row.get('error') or '',
-            'summary': str(result.get('summary') or result.get('text') or row.get('result') or '')[:500],
+            'summary': summary,
             'can_stop': row['status'] == 'running' and row['task_status'] == 'running' and
                 (row['round'] == row['active_round'] if kind == 'auto' else row['claim_token'] == row['active_claim_token']),
             'outcome_label': '本轮已结束' if kind == 'auto' and row['status'] == 'completed' else None,
