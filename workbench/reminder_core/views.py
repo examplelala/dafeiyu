@@ -4,6 +4,7 @@ import json
 
 from .settings import TZ, parse_time
 from .manual_trigger import definition_owner
+from . import cadence
 
 
 def item_views(store, stamp=None):
@@ -14,6 +15,7 @@ def item_views(store, stamp=None):
         jobs = [dict(r) for r in db.execute("SELECT item_id,reminder_id,operation FROM reminder_jobs WHERE status IN ('pending','blocked')")]
         pending = {r['item_id'] for r in jobs}
         muted = {r['reminder_id'] for r in jobs if r['operation']=='mute'}
+        deciding = {i['item_id'] for i in items if cadence.needs_decision(db, i, stamp)}
     for item in items:
         history = [r for r in reminders if r['item_id'] == item['item_id']]
         future = [r['notify_at'] for r in history if r['status'] in ('scheduled','legacy') and r['id'] not in muted and parse_time(r['notify_at']) >= stamp]
@@ -23,6 +25,7 @@ def item_views(store, stamp=None):
         item['reminder_count'] = len(history)
         item['reminder_sync_pending'] = item['item_id'] in pending
         item['notice_history'] = history[:20]
+        item['needs_decision'] = item['item_id'] in deciding
     return items
 
 
@@ -115,8 +118,8 @@ def describe_task(task, settings):
         apply = params.get('apply', True)
         return {
             'display_title':'检查待办' if task.get('schedule_id')=='nightly-scan' else task['title'],
-            'description':f"读取招聘记录、飞书任务和日历，以及最近 {config['lookback_hours']} 小时的对话，检查未来 {config['horizon_hours']} 小时内需要关注的事项。",
-            'source_description':'秋招投递记录、飞书任务、飞书日历、Codex 与 Claude 对话，以及已有事项和提醒。',
+            'description':f"读取招聘记录、飞书任务和日历、两个 163 邮箱最近 {config['mail_lookback_days']} 天的邮件，以及最近 {config['lookback_hours']} 小时的对话，检查未来 {config['horizon_hours']} 小时内需要关注的事项。",
+            'source_description':'秋招投递记录、飞书任务、飞书日历、主邮箱与备用邮箱（163，只读，验证码等敏感内容已隐藏）、Codex 与 Claude 对话，以及已有事项和提醒。',
             'effect_description':('结合已有记录去重，更新事项台账，为符合规则的事项安排飞书日历提醒；结果保存在执行记录中。' if apply else '保存分析结果供查看，不更新事项或创建提醒。'),
             'trigger_effect':('现在检查并按规则安排提醒。原定时安排保留。' if task['kind']=='schedule' else '现在重新检查并按规则安排提醒。') if apply else '现在执行一次预览，仅保存分析结果。',
         }

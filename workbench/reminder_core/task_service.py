@@ -98,7 +98,15 @@ class TaskService:
                                              candidates=execution.payload["plan"].get("candidates", []))
                 said = execution.payload["plan"].get("say") or ""
                 result["say"] = None
-                if said:
+                today = self.clock().astimezone(TZ).date().isoformat()
+                with self.store.connect() as db:
+                    said_today = db.execute(
+                        "SELECT 1 FROM work_tasks WHERE origin='scan' AND title='现在提醒你' "
+                        "AND substr(execute_at,1,10)=? AND status!='cancelled'", (today,)).fetchone()
+                if said and said_today:
+                    # At most one "现在提醒你" a day; later runs stay quiet.
+                    result["say"] = {"skipped": "今天已经提醒过一次"}
+                elif said:
                     try:
                         task = self.create(say_request(run_id, said, self.clock()),
                                            origin="scan", internal=True)

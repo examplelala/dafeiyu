@@ -116,7 +116,8 @@ class DedupTests(unittest.TestCase):
         two = create(self.service, [second], CONFIG, BASE)
         self.assertEqual(len(one["created"]), 1)
         self.assertEqual(two["created"], [])
-        self.assertIn("同一天已有同类安排", two["skipped"][0]["reason"])
+        # The cross-channel cadence rule refuses it first: one pending reminder per item.
+        self.assertIn("已有待发提醒", two["skipped"][0]["reason"])
         self.assertEqual(len(self.repo.rows("work_tasks")), 1)
 
 

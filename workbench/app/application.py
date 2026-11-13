@@ -78,7 +78,7 @@ class Application:
     def save_settings(self, body):
         return self.store.save_settings(body)
 
-    SCAN_FIELDS = ('enabled', 'max_per_run', 'lookback_hours', 'horizon_hours')
+    SCAN_FIELDS = ('enabled', 'max_per_run', 'lookback_hours', 'mail_lookback_days', 'horizon_hours')
 
     def configure_scan(self, body):
         """Save 检查待办's own settings: switch, check times and scope, in one request."""

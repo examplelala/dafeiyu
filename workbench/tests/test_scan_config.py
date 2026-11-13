@@ -66,7 +66,8 @@ class ScanConfigTests(unittest.TestCase):
     def test_configure_saves_switch_times_and_scope_together(self):
         result = self.configure({'id': 'nightly-scan', 'enabled': False, 'times': '08:30, 19:00',
                                  'lookback_hours': 24, 'horizon_hours': 96, 'max_per_run': 4})
-        self.assertEqual(result, {'enabled': False, 'max_per_run': 4, 'lookback_hours': 24, 'horizon_hours': 96})
+        self.assertEqual(result, {'enabled': False, 'max_per_run': 4, 'lookback_hours': 24,
+                                  'mail_lookback_days': 3, 'horizon_hours': 96})
         self.assertEqual(json.loads(self.schedule()['daily_times']), ['08:30', '19:00'])
         self.assertEqual(self.schedule()['enabled'], 0)
         self.assertEqual(self.store.settings()['lookback_hours'], 24)

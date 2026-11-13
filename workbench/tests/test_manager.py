@@ -71,10 +71,11 @@ class TestStoreAndRunner(unittest.TestCase):
 
     def test_past_reminder_does_not_block_a_later_day(self):
         self.assertEqual(len(self.process([item("job:one", "2026-10-26T10:00:00+08:00")])["created"]), 1)
-        later = STAMP + dt.timedelta(days=2)
+        # Deadline-free items are spaced at least 3 days apart (reminder_core.cadence).
+        later = STAMP + dt.timedelta(days=3)
         result = runner.process_plan(
             self.store, self.run_id,
-            {"candidates": [item("job:one", "2026-10-28T10:00:00+08:00")], "state_updates": []},
+            {"candidates": [item("job:one", "2026-10-29T10:00:00+08:00")], "state_updates": []},
             self.config, True, later, self.create)
         self.assertEqual(len(result["created"]), 1)
         self.assertEqual(len(self.created), 2)

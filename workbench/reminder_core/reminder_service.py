@@ -15,6 +15,7 @@ from .sources import collect
 from .model_adapter import model_plan
 from .policy import validate_candidate
 from .calendar_delivery import create_calendar
+from . import cadence
 
 def reserve(store, item, run_id, config, stamp):
     """Atomically enforce dedup and per-notification-day frequency limits."""
@@ -34,6 +35,9 @@ def reserve(store, item, run_id, config, stamp):
                          if parse_time(r["notify_at"]) >= stamp or r["notify_at"][:10] == day), None)
         if blocking:
             return None, "已有提醒记录" + ("，创建结果待核对，未自动重建" if blocking["status"] in ("creating", "uncertain") else "")
+        reason = cadence.refusal(db, item["item_id"], target, "calendar", stamp, item.get("deadline"))
+        if reason:
+            return None, reason
         count = db.execute("SELECT count(*) FROM reminders WHERE substr(notify_at,1,10)=? "
                            "AND status IN ('scheduled','legacy','creating','uncertain')", (day,)).fetchone()[0]
         if count >= config["daily_limit"]:
@@ -96,8 +100,10 @@ def process_plan(store, run_id, plan, config, apply, stamp=None, create_fn=creat
                             "SELECT notify_at FROM reminders WHERE item_id=? AND status IN "
                             "('scheduled','legacy','creating','uncertain')", (item["item_id"],))
                     )
-                if existing:
-                    result["skipped"].append({"item_id": item["item_id"], "reason": "已有提醒记录"})
+                    reason = None if existing else cadence.refusal(
+                        db, item["item_id"], parse_time(item["notify_at"]), "calendar", stamp, item.get("deadline"))
+                if existing or reason:
+                    result["skipped"].append({"item_id": item["item_id"], "reason": "已有提醒记录" if existing else reason})
                 continue
             if scheduled >= config["max_per_run"]:
                 result["skipped"].append({"item_id": item["item_id"], "reason": "已达到单轮上限，事项已保存"})

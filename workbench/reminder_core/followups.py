@@ -10,6 +10,7 @@ import uuid
 from urllib.parse import urlsplit
 
 from .settings import parse_time
+from . import cadence
 
 MAX_PER_RUN = 2
 MIN_LEAD = dt.timedelta(minutes=5)
@@ -144,6 +145,12 @@ def create(service, items, config, stamp, limit=MAX_PER_RUN, candidates=None):
     for item in accepted:
         try:
             action = "notify" if item["kind"] == "remind" else "query"
+            if action == "notify" and item.get("item_id"):
+                with service.repository.store.connect() as db:
+                    reason = cadence.refusal(db, item["item_id"], parse_time(item["at"]), "message", stamp)
+                if reason:
+                    skipped.append({"at": item["at"], "reason": reason})
+                    continue
             if item.get("item_id") and service.repository.find_open_task(item["item_id"], action, item["at"][:10]):
                 skipped.append({"at": item["at"], "reason": "同一天已有同类安排"})
                 continue

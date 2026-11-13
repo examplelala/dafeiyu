@@ -11,6 +11,7 @@ DEFAULTS = {
     "fallback_enabled": True,
     "fallback_models": ["cn:glm-5.3-flash", "cn:hy4-preview"],
     "lookback_hours": 48,
+    "mail_lookback_days": 3,
     "max_per_run": 2,
     "daily_limit": 2,
     "notify_start_hour": 9,
@@ -51,7 +52,7 @@ def validate_settings(values):
                 raise ValueError("单轮预算应为 0.01–100 美元")
         else:
             limits = {
-                "lookback_hours": (1, 720), "max_per_run": (1, 20),
+                "lookback_hours": (1, 720), "mail_lookback_days": (0, 14), "max_per_run": (1, 20),
                 "daily_limit": (1, 30), "notify_start_hour": (0, 23),
                 "notify_end_hour": (1, 24), "horizon_hours": (1, 168),
                 "min_lead_minutes": (15, 1440),
