@@ -130,8 +130,8 @@ body.workbench-page .page-head h1{font-size:24px;line-height:1.4;letter-spacing:
 
 /* All three chat pages share one viewport and composer geometry. */
 .workbench-page :is(#fish,.agent-view) .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}
-body:is([data-view=fish],[data-view=bailong],[data-view=daxiaojie]) .page-head{position:absolute;width:1px;height:1px;margin:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-body:is([data-view=fish],[data-view=bailong],[data-view=daxiaojie]) main>footer{display:none}
+body:is([data-view=fish],[data-view=bailong],[data-view=daxiaojie],[data-view=inbox]) .page-head{position:absolute;width:1px;height:1px;margin:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+body:is([data-view=fish],[data-view=bailong],[data-view=daxiaojie],[data-view=inbox]) main>footer{display:none}
 .workbench-page :is(#fish,.agent-view) .chat-layout{display:grid;grid-template-columns:minmax(0,1fr) 280px;align-items:start;gap:20px;margin-top:18px;padding-bottom:0}
 .workbench-page :is(#fish,.agent-view) .chat-conversation{display:flex;flex-direction:column;min-width:0;height:calc(100dvh - 154px);min-height:min(420px,calc(100dvh - 154px));overflow:hidden;background:var(--surface);border:1px solid var(--line);border-radius:var(--panel-radius)}
 .workbench-page :is(#fish,.agent-view) .chat-conversation .conversation-head{padding:18px 22px;flex-shrink:0;flex-wrap:nowrap;gap:12px}
@@ -266,7 +266,6 @@ html.chat-focus .workbench-page .agent-view .chat-aside-toggle{display:none}
  .workbench-page :is(.agent-view,.chat-focus-slot) .agent-toolbar{flex:1;justify-content:flex-end;flex-wrap:wrap}
  .workbench-page :is(.agent-view,.chat-focus-slot) .agent-session-chip{max-width:130px}
  html.chat-focus .workbench-page .agent-view .agent-aside{top:52px}
- html.chat-focus .workbench-page :is(.agent-view,.chat-focus-slot) .agent-toolbar [data-open]{display:none}
 }
 
 /* 停止 exists only while a task runs. */
@@ -285,7 +284,8 @@ html.chat-focus .workbench-page .agent-view .chat-aside-toggle{display:none}
 html.chat-compact .workbench-page .chat-focus-slot{display:flex;align-items:center;gap:10px;flex:1;min-width:0}
 html.chat-compact .workbench-page .chat-focus-slot:empty{display:none}
 html.chat-compact .workbench-page .chat-focus-toggle{margin-left:0}
-html.chat-compact .workbench-page .chat-focus-slot .agent-session-chip{margin-right:auto;font-size:12px;padding:3px 11px}
+html.chat-compact .workbench-page .chat-focus-slot .agent-session-chip{margin-right:auto;font-size:14px;font-weight:600;line-height:1.5;padding:3px 0;border-radius:0;background:none;color:var(--ink)}
+@media(max-width:1439px){html.chat-compact .workbench-page .chat-focus-slot .agent-session-chip{font-size:13px}}
 html.chat-compact .workbench-page .chat-focus-slot .agent-toolbar{margin-left:auto}
 html.chat-focus .workbench-page .chat-focus-slot .focus-only{display:inline-flex}
 html.chat-compact .workbench-page .chat-focus-slot .fish-heading-actions{display:flex;align-items:center;gap:10px;margin-left:auto}
@@ -299,7 +299,6 @@ html.chat-compact .workbench-page :is(#fish,.agent-view) .chat-conversation .con
  html.chat-compact .workbench-page .chat-focus-slot .agent-session-chip{display:none}
  html.chat-compact .workbench-page .chat-focus-slot .agent-tool{padding:6px 9px}
  html.chat-compact .workbench-page .chat-focus-slot .agent-tool:not(.agent-stop) .tool-label{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
- html.chat-compact .workbench-page .chat-focus-slot .agent-open{display:none}
  html.chat-compact .workbench-page .chat-focus-toggle{padding:8px 10px}
 }
 
@@ -334,3 +333,62 @@ html.chat-compact .workbench-page :is(#fish,.agent-view) .chat-composer :is(#fis
 .workbench-page .settings-pointer .settings-body{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
 .workbench-page .settings-pointer .muted{margin:0;flex:1;min-width:220px}
 @media(max-width:600px){.workbench-page .scan-config .form-grid{grid-template-columns:1fr 1fr}}
+
+/* Icon controls keep the same visual language before and after full-screen. */
+.workbench-page .chat-control-tooltip{position:fixed;z-index:100;max-width:min(300px,calc(100vw - 16px));padding:6px 10px;border-radius:7px;background:var(--ink);color:var(--surface);box-shadow:0 3px 12px #17213726;font-size:12px;line-height:1.5;font-weight:400;overflow-wrap:anywhere;pointer-events:none}
+.workbench-page .chat-control-tooltip[hidden]{display:none}
+html.chat-compact .workbench-page #section-navigation [data-section-nav=chat]{gap:4px;flex-wrap:nowrap}
+html.chat-compact .workbench-page #section-navigation [data-section-nav=chat] .section-link{flex:none;justify-content:center;gap:0;width:40px;height:40px;min-height:40px;padding:7px;font-size:12px}
+html.chat-compact .workbench-page #section-navigation [data-section-nav=chat] .section-label{display:none}
+html.chat-compact .workbench-page #section-navigation [data-section-nav=chat] .agent-nav-avatar{width:24px;height:24px}
+html.chat-compact .workbench-page .chat-focus-slot .agent-tool{flex:none;justify-content:center;gap:0;width:40px;height:40px;min-height:40px;padding:10px}
+html.chat-compact .workbench-page .chat-focus-slot .tool-label,.workbench-page .chat-focus-toggle [data-chat-focus-label]{display:none}
+.workbench-page :is(.agent-tool,.chat-focus-toggle) svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+html.chat-compact .workbench-page .chat-focus-toggle{flex:none;justify-content:center;width:40px;height:40px;min-height:40px;padding:10px}
+.chat-focus-toggle [data-focus-exit],.chat-focus-toggle[aria-pressed=true] [data-focus-enter]{display:none}
+.chat-focus-toggle[aria-pressed=true] [data-focus-exit]{display:initial}
+@media(max-width:600px){
+ html.chat-compact .workbench-page #section-navigation{column-gap:6px}
+ html.chat-compact .workbench-page #section-navigation [data-section-nav=chat] .section-link{width:36px;height:36px;min-height:36px;padding:5px}
+ html.chat-compact .workbench-page .chat-focus-slot .agent-toolbar{gap:4px}
+ html.chat-compact .workbench-page .chat-focus-slot .agent-tool,html.chat-compact .workbench-page .chat-focus-toggle{width:32px;height:36px;min-height:36px;padding:7px}
+}
+
+/* Wide full-screen reading: controls use the side margins; no bar crosses the transcript. */
+@media(min-width:1280px){
+ html.chat-focus .workbench-page #section-navigation{display:contents;background:none;border:0}
+ html.chat-focus .workbench-page #section-navigation [data-section-nav=chat]{position:fixed;top:16px;left:16px;z-index:56;display:flex;flex-direction:row;align-items:center;gap:4px;width:128px;overflow:visible}
+ html.chat-focus .workbench-page #chat-focus-slot{position:fixed;top:64px;right:16px;z-index:56;display:flex;flex-direction:column;align-items:flex-end;gap:10px;width:112px}
+ html.chat-focus .workbench-page #chat-focus-slot:empty{display:none}
+ html.chat-focus .workbench-page #chat-focus-slot .agent-session-chip{position:fixed;top:72px;left:16px;width:clamp(112px,calc((100vw - 1000px)/2 - 32px),280px);max-width:none;margin:0;padding:0;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+ html.chat-focus .workbench-page #chat-focus-slot .agent-session-chip:not([hidden]){display:block}
+ html.chat-focus .workbench-page #chat-focus-slot .agent-toolbar{flex-direction:column;align-items:stretch;margin:0;gap:8px}
+ html.chat-focus .workbench-page #chat-focus-slot .fish-heading-actions{margin:0;align-items:stretch}
+ html.chat-focus .workbench-page #chat-focus-slot .fish-heading-actions button{width:100%;min-height:42px}
+ html.chat-focus .workbench-page #chat-focus-toggle{position:fixed;right:16px;top:16px;bottom:auto;z-index:56;margin:0}
+ html.chat-focus .workbench-page :is(#fish,.agent-view) .chat-conversation{top:0}
+ html.chat-focus .workbench-page :is(#fish,.agent-view) .chat-messages{padding-top:16px;padding-inline:max(144px,calc((100% - 1000px)/2))}
+ html.chat-focus .workbench-page :is(#fish,.agent-view) :is(#fish-chat-form,.agent-composer){margin-inline:max(144px,calc((100% - 1000px)/2))}
+ html.chat-focus .workbench-page .agent-view .agent-aside{top:0}
+}
+
+/* Image attachments sit on their own line above the one-row composer. */
+html.chat-compact .workbench-page .agent-view .agent-composer{flex-wrap:wrap}
+html.chat-compact .workbench-page .agent-view .agent-composer .agent-attachments{flex:1 0 100%;margin:0}
+html.chat-compact .workbench-page .agent-view .agent-composer .agent-attach{width:40px;height:40px}
+
+/* Shared reply actions in chats and history. */
+.chat-message-actions{display:flex;justify-content:flex-end;align-items:center;gap:8px;width:100%;box-sizing:border-box;padding-top:2px;white-space:normal}
+.workbench-page :is(.agent-text,.message-body)>.chat-copy-tail{display:flow-root;margin-bottom:0}
+.chat-message-actions-inline{display:inline-flex;float:right;width:auto;margin-left:12px;padding-top:0}
+.workbench-page :is(.agent-text,.message-body)>:has(+.chat-message-actions){margin-bottom:0}
+.agent-card>.chat-message-actions{padding:4px 12px 8px}
+:is(.workbench-page,#fish) .chat-message-actions>.chat-copy{display:inline-flex;align-items:center;justify-content:center;gap:5px;flex:none;min-height:26px;min-width:54px;padding:3px 6px;border:1px solid transparent;border-radius:6px;background:transparent;color:var(--muted,#71857a);font:inherit;font-size:12px;font-weight:500;font-style:normal;line-height:18px;opacity:.8;cursor:pointer;touch-action:manipulation;transition:background-color .15s,color .15s}
+.chat-copy svg{width:14px;height:14px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+:is(.workbench-page,#fish) :is(.agent-msg,.message,.history-message):hover .chat-copy,:is(.workbench-page,#fish) .chat-copy:focus-visible{opacity:1}
+:is(.workbench-page,#fish) .chat-message-actions>.chat-copy:hover,:is(.workbench-page,#fish) .chat-copy[data-state=success]{background:var(--accent-tint,#edf4ef);color:var(--accent-strong,#356b5c)}
+:is(.workbench-page,#fish) .chat-message-actions>.chat-copy:focus-visible{outline:2px solid #398572;outline-offset:2px}
+.chat-copy-status{font-size:11px;line-height:1.5;color:#687f72;min-width:0;overflow-wrap:anywhere}
+.chat-copy-status:not(.chat-copy-error){position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.chat-message-actions:has(.chat-copy-error){float:none;clear:both;width:100%;flex-wrap:wrap;margin-left:0;padding-top:4px}
+@media(hover:none),(pointer:coarse){:is(.workbench-page,#fish) .chat-message-actions>.chat-copy{opacity:1;min-height:44px;min-width:44px}}

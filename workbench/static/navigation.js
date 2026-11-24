@@ -5,12 +5,13 @@
   const toggle=document.querySelector('#menu-toggle'), close=document.querySelector('#nav-close'), handle=document.querySelector('#nav-resize');
   const mobile=matchMedia('(max-width:760px)'), key='dafeiyu.navigation.v1', defaultWidth=224, minimum=184;
   let preferredWidth=defaultWidth, collapsed=false, pointer=null;
-  const sections={chat:['fish','bailong','daxiaojie'],items:['items','timeline','inspection'],tasks:['work','auto'],records:['codex','claude','activity'],overview:['overview']};
+  const sections={chat:['fish','bailong','daxiaojie','inbox'],items:['items','timeline','inspection'],tasks:['work','auto'],records:['codex','claude','activity','runs'],overview:['overview']};
   const lastViews={chat:'fish',items:'items',tasks:'work',records:'codex',overview:'overview'};
   const sectionKey='dafeiyu.navigation.sections.v1';
   let historyView='codex';
   try{
     const saved=JSON.parse(sessionStorage.getItem(sectionKey)||'{}');
+    if(saved.chat==='local-windows')saved.chat='daxiaojie';
     for(const [section,views] of Object.entries(sections))if(views.includes(saved[section]))lastViews[section]=saved[section];
     if(['codex','claude'].includes(saved.history))historyView=saved.history;
   }catch{}
@@ -102,25 +103,70 @@
   // Full-screen chat: only the conversation plus the 小鱼/白龙/大小姐 switcher stay visible.
   const focusKey='dafeiyu.chat-focus.v1', focusButton=document.querySelector('#chat-focus-toggle');
   const focusSlot=document.querySelector('#chat-focus-slot'), slotHomes=new Map();
-  // In full-screen the chat header disappears; its controls ([data-focus-slot]) move into the top bar.
+  // Native title timing is controlled by the browser; use one unclipped, fast hint instead.
+  const hint=document.createElement('div');hint.id='chat-control-tooltip';hint.className='chat-control-tooltip';
+  hint.setAttribute('role','tooltip');hint.hidden=true;body.append(hint);
+  let hintAnchor=null,hintTimer=null;
+  function hideHint(){
+    clearTimeout(hintTimer);hintTimer=null;hint.hidden=true;
+    if(hintAnchor){
+      const descriptions=(hintAnchor.getAttribute('aria-describedby')||'').split(/\s+/).filter(id=>id&&id!==hint.id);
+      if(descriptions.length)hintAnchor.setAttribute('aria-describedby',descriptions.join(' '));else hintAnchor.removeAttribute('aria-describedby');
+    }
+    hintAnchor=null;
+  }
+  function showHint(anchor,delay){
+    if(anchor===hintAnchor)return;
+    hideHint();if(!anchor.dataset.tooltip)return;hintAnchor=anchor;
+    hintTimer=setTimeout(()=>{
+      if(!anchor.isConnected||!anchor.getClientRects().length){hideHint();return;}
+      hint.textContent=anchor.dataset.tooltip;hint.hidden=false;
+      hint.style.left='8px';hint.style.top='8px';
+      const r=anchor.getBoundingClientRect(),box=hint.getBoundingClientRect(),gap=8;
+      const left=Math.max(gap,Math.min(innerWidth-box.width-gap,r.left+(r.width-box.width)/2));
+      const top=r.bottom+gap+box.height<=innerHeight-gap?r.bottom+gap:Math.max(gap,r.top-box.height-gap);
+      hint.style.left=left+'px';hint.style.top=top+'px';
+      const descriptions=new Set((anchor.getAttribute('aria-describedby')||'').split(/\s+/).filter(Boolean));
+      descriptions.add(hint.id);anchor.setAttribute('aria-describedby',[...descriptions].join(' '));
+    },delay);
+  }
+  document.addEventListener('pointerover',event=>{
+    if(event.pointerType==='touch')return;
+    const anchor=event.target.closest('[data-tooltip]');if(anchor)showHint(anchor,100);
+  });
+  document.addEventListener('pointerout',event=>{
+    if(hintAnchor&&hintAnchor.contains(event.target)&&!hintAnchor.contains(event.relatedTarget))hideHint();
+  });
+  document.addEventListener('focusin',event=>{
+    const anchor=event.target.closest('[data-tooltip]');if(anchor?.matches(':focus-visible'))showHint(anchor,0);
+  });
+  document.addEventListener('focusout',event=>{if(event.target===hintAnchor)hideHint();});
+  document.addEventListener('pointerdown',hideHint);
+  document.addEventListener('keydown',event=>{if(event.key==='Escape')hideHint();});
+  document.addEventListener('scroll',hideHint,true);window.addEventListener('resize',hideHint);window.addEventListener('blur',hideHint);
+  // The compact chat header keeps the same controls in normal and full-screen layouts.
   function fillSlot(on){
     for(const [node,home] of slotHomes){if(home.parentNode)home.replaceWith(node);}
     slotHomes.clear();
     if(!on)return;
     for(const node of document.querySelectorAll('.view:not([hidden]) [data-focus-slot]')){
+      if(node.parentElement?.closest('[hidden]'))continue;
       const home=document.createComment('focus-slot');node.before(home);slotHomes.set(node,home);focusSlot.append(node);
     }
   }
   let focusWanted=false, inChat=false;
   try{focusWanted=localStorage.getItem(focusKey)==='1';}catch{}
   function applyFocus(){
+    hideHint();
     const on=focusWanted&&inChat;
-    const logs=[...document.querySelectorAll('.view:not([hidden]) .chat-messages')];
+    const logs=[...document.querySelectorAll('.view:not([hidden]) .chat-messages')].filter(log=>!log.closest('[hidden]'));
     const pinned=logs.filter(log=>log.scrollHeight-log.scrollTop-log.clientHeight<48);
     document.documentElement.classList.toggle('chat-focus',on);
     document.documentElement.classList.toggle('chat-compact',inChat);fillSlot(inChat);
     focusButton.hidden=!inChat;focusButton.setAttribute('aria-pressed',String(on));
-    focusButton.querySelector('[data-chat-focus-label]').textContent=on?'退出全屏':'全屏聊天';
+    const focusLabel=on?'退出全屏':'进入全屏';
+    focusButton.querySelector('[data-chat-focus-label]').textContent=focusLabel;
+    focusButton.setAttribute('aria-label',focusLabel);focusButton.dataset.tooltip=on?focusLabel+'（Esc）':focusLabel;
     requestAnimationFrame(()=>pinned.forEach(log=>{log.scrollTop=log.scrollHeight;}));
   }
   function setFocus(value){
@@ -134,6 +180,6 @@
     setFocus(false);focusButton.focus({preventScroll:true});
   });
   window.WorkbenchChatFocus={sync:chat=>{inChat=chat;applyFocus();},set:setFocus,refresh:applyFocus};
-  window.WorkbenchNavigation={mobile,dismiss,open,collapse,sync,toggle:()=>mobile.matches?(body.classList.contains('nav-open')?dismiss(true):open()):(collapsed?open():collapse())};
+  window.WorkbenchNavigation={setAvailableAgents:ids=>{if(['bailong','daxiaojie','inbox'].includes(lastViews.chat)&&!ids.includes(lastViews.chat)){lastViews.chat=ids.includes('daxiaojie')?'daxiaojie':'fish';const link=sidebar.querySelector('.nav[data-section=chat]');if(link)link.dataset.view=lastViews.chat;}},setLocalWindowsEnabled:enabled=>{if(!enabled&&lastViews.chat==='local-windows'){lastViews.chat='daxiaojie';const link=sidebar.querySelector('.nav[data-section=chat]');if(link)link.dataset.view='daxiaojie';}},mobile,dismiss,open,collapse,sync,toggle:()=>mobile.matches?(body.classList.contains('nav-open')?dismiss(true):open()):(collapsed?open():collapse())};
   apply();
 })();

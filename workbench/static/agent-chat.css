@@ -17,6 +17,8 @@
 .agent-message-avatar{width:34px;height:34px;border-radius:12px;margin-top:15px;font-size:13px}
 .agent-view[data-agent=bailong] .agent-avatar{background:linear-gradient(135deg,#3f7cb8,#2f5d8f)}
 .agent-view[data-agent=daxiaojie] .agent-avatar{background:linear-gradient(135deg,#b0739e,#8e5579)}
+.agent-view[data-agent=inbox] .agent-avatar{background:var(--accent-strong)}
+.workbench-page .text-inbox-view [hidden]{display:none!important}
 .agent-identity .eyebrow{font-size:10px;color:#7195a5;letter-spacing:2px;margin:0 0 6px}
 .agent-identity h2{font-size:20px;margin:0 0 6px;font-weight:600;color:#33586a}
 .agent-connection{font-size:12px;color:var(--muted);margin:0}
@@ -31,7 +33,7 @@
 .agent-msg-content>small{display:block}
 .agent-msg.user{margin-left:auto;align-items:flex-end;flex-direction:column}
 .agent-msg small{font-size:10px;color:#8b9ea7;margin-bottom:6px}
-.agent-msg .agent-text{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.9;font-size:13px;padding:12px 16px;border-radius:2px 15px 15px;background:#f0f6f8;color:#2c4a5b}
+.agent-msg .agent-text{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.9;font-size:16px;padding:12px 16px;border-radius:2px 15px 15px;background:#f0f6f8;color:#2c4a5b}
 .agent-msg.user .agent-text{background:#e7f4f0;border-radius:15px 2px 15px 15px}
 .agent-msg.reply{margin-left:34px;max-width:88%}
 /* Cards */
@@ -45,7 +47,7 @@
 .agent-card[data-color=red] .agent-card-head{border-left-color:#d05a4c;background:#fdf1ef}
 .agent-card[data-color=turquoise] .agent-card-head,.agent-card[data-color=violet] .agent-card-head{border-left-color:#7a89c9;background:#f4f5fc}
 .agent-card-body{padding:13px 16px}
-.agent-card-body .markdown-body{font-size:13px;line-height:1.85;color:#2f5265}
+.agent-card-body .markdown-body{font-size:16px;line-height:1.85;color:#2f5265}
 .agent-card-body .markdown-body :first-child{margin-top:0}
 .agent-card-body .markdown-body :last-child{margin-bottom:0}
 .agent-card-body .markdown-body pre{background:#f4f7f9;border:1px solid #e6edf0;border-radius:10px;padding:11px 13px;overflow:auto}
@@ -60,7 +62,7 @@
 .agent-card-note{font-size:10px;color:#93a4ad;padding:0 16px 11px}
 /* Composer */
 .agent-composer{margin:10px 22px 0;border:1px solid #d8e6eb;border-radius:13px;padding:12px 14px}
-.agent-composer textarea{width:100%;resize:vertical;border:0;background:transparent;outline:none;color:#294c60;line-height:1.7;font-size:13px;min-height:48px;max-height:190px}
+.agent-composer textarea{width:100%;resize:vertical;border:0;background:transparent;outline:none;color:#294c60;line-height:1.7;font-size:16px;min-height:48px;max-height:190px}
 .agent-composer .composer-foot{display:flex;align-items:center;justify-content:space-between;margin-top:7px;gap:10px}
 .agent-composer .composer-foot small{font-size:10px;color:#95a5ae}
 .agent-composer button[type=submit]{background:var(--blue);color:white;border-color:var(--blue)}
@@ -91,3 +93,31 @@
 
 .agent-session-actions .agent-session-delete{color:#b34e48;margin-left:auto}
 .agent-session-actions .agent-session-delete:hover{background:#fff1ef;border-color:#e3b7b2}
+/* Image attachments for 白龙 / 大小姐 */
+.agent-composer.dragging{border-color:var(--blue);box-shadow:0 0 0 3px rgba(59,130,246,.15)}
+.agent-attachments{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px}
+.agent-attachment{position:relative;width:64px;height:64px;border-radius:10px;overflow:hidden;border:1px solid #d8e6eb;background:#f0f6f8}
+.agent-attachment img{width:100%;height:100%;object-fit:cover;display:block}
+.agent-attachment button{position:absolute;top:2px;right:2px;width:20px;height:20px;min-height:0;padding:0;border-radius:50%;border:0;background:rgba(0,0,0,.55);color:#fff;font-size:13px;line-height:20px;cursor:pointer}
+.agent-attachment-loading{align-self:center;font-size:11px;color:#95a5ae}
+.agent-composer .composer-foot .agent-attach{flex:none;width:34px;height:34px;min-height:0;padding:0;border:0;border-radius:10px;background:transparent;color:var(--muted,#7d8f99);display:inline-grid;place-items:center;cursor:pointer;transition:background .15s,color .15s}
+.agent-composer .composer-foot .agent-attach:hover:not(:disabled){background:var(--accent-soft,#eef2fb);color:var(--accent,#586bb1)}
+.agent-composer .composer-foot .agent-attach:disabled{opacity:.4;cursor:default}
+.agent-composer .composer-foot .agent-attach svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.agent-composer .composer-foot small{margin-right:auto}
+.agent-images{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.agent-msg.user .agent-images{justify-content:flex-end}
+.agent-images a{display:block;border-radius:10px;overflow:hidden;border:1px solid #d8e6eb;line-height:0}
+.agent-images img{max-width:min(260px,100%);max-height:260px;object-fit:contain;background:#f0f6f8}
+.agent-image-missing{font-size:12px;color:#95a5ae}
+
+/* On phones, keep identity above the reply instead of reserving an avatar column. */
+@media(max-width:600px){
+ .workbench-page .agent-view .agent-msg:not(.user){display:grid;grid-template-columns:26px minmax(0,1fr);gap:7px 8px;width:100%;max-width:100%;margin-left:0}
+ .workbench-page .agent-view .agent-msg:not(.user)>.agent-message-avatar{width:26px;height:26px;margin-top:0;border-radius:9px}
+ .workbench-page .agent-view .agent-msg:not(.user)>.agent-msg-content{display:contents}
+ .workbench-page .agent-view .agent-msg:not(.user)>.agent-msg-content>small{grid-column:2;align-self:center;margin:0}
+ .workbench-page .agent-view .agent-msg:not(.user)>.agent-msg-content>:not(small){grid-column:1/-1;min-width:0;width:100%}
+ .workbench-page .agent-view .agent-msg:not(.user) .agent-text{padding:11px 12px;border-radius:12px;line-height:1.85}
+ .workbench-page .agent-view .agent-card-body{padding:12px}
+}

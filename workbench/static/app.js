@@ -4,14 +4,15 @@ const token = $('meta[name=reminder-token]').content;
 let state = null, currentView = 'overview', dirty = false, saving = false, tunnelBusy = false;
 let taskFilter = (()=>{try{const v=localStorage.getItem('dafeiyu.task-filter');return ['all','active','finished'].includes(v)?v:'active';}catch{return 'active';}})(), workTab = 'tasks', workScope = 'all', toastTimer, lastConnectionError = '', taskRequestKey = null;
 const cache = new WeakMap();
-const names = {codex:'Codex 聊天记录',claude:'Claude 聊天记录',fish:'小鱼',bailong:'白龙',daxiaojie:'大小姐',overview:'总览',work:'定时任务',auto:'AI 任务',activity:'执行记录',items:'事项',timeline:'时间线',inspection:'检查待办',settings:'设置'};
-const descriptions = {codex:'查看官方 Codex、白龙与小鱼的历史对话。',claude:'查看 Windows、WSL 与大小姐的历史对话。',activity:'回看实际执行过程、结果、产物与通知状态。',fish:'桌面和工作台里的同一个伙伴。',bailong:'在网页上和白龙（Codex）对话，与飞书同源。',daxiaojie:'在网页上和大小姐对话，与飞书同源。',overview:'',work:'安排查询与通知，到点执行，随时查看结果。',auto:'给出目标，选择轮数，让下一步接着发生。',items:'跟进每一件事，完成后停止后续提醒。',timeline:'事项、提醒与系统任务在时间上的统一视图。',inspection:'定时读取邮件、飞书与对话，整理事项并安排提醒。',settings:'模型、预算与提醒规则；检查待办的设置在它自己的任务里。'};
+const names = {'local-windows':'本地窗口',files:'文件',codex:'Codex 聊天记录',claude:'Claude 聊天记录',fish:'小鱼',bailong:'白龙',daxiaojie:'大小姐',inbox:'文本箱',overview:'总览',work:'定时任务',auto:'AI 任务',activity:'执行记录',runs:'检查记录',items:'事项',timeline:'时间线',inspection:'检查待办',settings:'设置'};
+const descriptions = {'local-windows':'独立窗口，可同时推进多个任务。',files:'浏览本地磁盘并下载原文件。',codex:'查看官方 Codex、白龙与小鱼的历史对话。',claude:'查看 Windows、WSL 与大小姐的历史对话。',activity:'回看实际执行过程、结果、产物与通知状态。',runs:'回看检查待办的历史结果、读取情况与异常。',fish:'桌面和工作台里的同一个伙伴。',bailong:'在网页上和白龙（Codex）对话，与飞书同源。',daxiaojie:'在网页上和大小姐对话，与飞书同源。',inbox:'手机飞书发文字，电脑查看和复制。',overview:'',work:'安排查询与通知，到点执行，随时查看结果。',auto:'给出目标，选择轮数，让下一步接着发生。',items:'跟进每一件事，完成后停止后续提醒。',timeline:'事项、提醒与系统任务在时间上的统一视图。',inspection:'定时读取邮件、飞书与对话，整理事项并安排提醒。',settings:'模型、预算与提醒规则；检查待办的设置在它自己的任务里。'};
 const statusNames = {open:'待处理',pending:'等待到期',ready:'已就绪',retry:'等待重试',unknown:'待核对',sending:'发送中',sent:'已发送',expired:'已过期',completed:'已完成',dismissed:'已取消',cancelled:'已取消',deferred:'已暂缓',suppressed:'已停止',scheduled:'已安排',legacy:'已安排',failed:'失败',uncertain:'待核对',creating:'待核对',running:'执行中',partial:'部分失败',interrupted:'已中断',paused:'已暂停',interrupted_send:'待核对'};
 const actionNames = {query:'信息查询',notify:'发送通知',scan:'例行检查'};
 const sourceNames = {tracker:'招聘记录',tasks:'飞书任务',calendar:'飞书日历',mail_primary:'主邮箱',mail_secondary:'备用邮箱',codex:'Codex 对话',claude:'Claude 对话'};
 const originNames = {scan:'来自规划',web:'手动创建',schedule:'定时计划',capability:'能力创建'};
 const paths = {home:'M3 10 12 3l9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1Z',play:'m8 5 11 7-11 7Z',check:'M8 6h12M8 12h12M8 18h12M3 6h.01M3 12h.01M3 18h.01',bell:'M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4',history:'M3 10a9 9 0 1 1 2 8M3 4v6h6M12 7v5l3 2',settings:'M4 7h16M4 17h16M8 4v6M16 14v6',globe:'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM3 12h18M12 3c-5 5-5 13 0 18 5-5 5-13 0-18',chevron:'m7 10 5 5 5-5',arrow:'M5 12h14m-5-5 5 5-5 5',external:'M14 3h7v7m0-7L10 14M10 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-5',refresh:'M20 8a8 8 0 0 0-14-3L3 8m0-5v5h5M4 16a8 8 0 0 0 14 3l3-3m0 5v-5h-5',plus:'M12 5v14M5 12h14',close:'m6 6 12 12M6 18 18 6',menu:'M4 6h16M4 12h16M4 18h16',clock:'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM12 7v5l3 2',search:'M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0Zm-2 5 6 6'};
 Object.assign(paths, {
+  folder:'M3 7h7l2-3h9v16H3ZM3 7V4h7l2 3',
   timeline:'M5 3v18M5 6h14M5 12h10M5 18h14M3 6h4M3 12h4M3 18h4',
   sparkles:'m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5ZM20 2v4M18 4h4',
   'list-play':'M4 5h16M4 12h7M4 19h7m4-10 6 4-6 4Z',
@@ -42,7 +43,7 @@ function askConfirm(text,label='确认执行'){return new Promise(resolve=>{cons
 async function api(path,body,retried=false){const response=await fetch(path,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-Reminder-Token':token},body:JSON.stringify(body)});let result;try{result=await response.json();}catch{throw Error('服务暂时不可用，请稍后重试。');}if(response.status===409&&result.confirm_required&&!retried){if(!await askConfirm(result.error||'这个操作需要确认'))throw Error('已取消');return api(path,{...(body||{}),confirm:true},true);}if(!response.ok)throw Error(result.error||'操作失败');return result;}
 function closeNavigation(restoreFocus=false){window.WorkbenchNavigation.dismiss(restoreFocus);}
 function show(view,navigate=true){
-  if(view==='reminders')view='items';if(view==='runs')view='inspection';if(!names[view])view='overview';
+  if(view==='local-windows')view='daxiaojie';if(view==='reminders')view='items';if(!names[view])view='overview';
   const changed=currentView!==view;currentView=view;document.body.dataset.view=view;
   document.querySelectorAll('.view').forEach(node=>node.hidden=node.id!==view);
   window.WorkbenchNavigation.sync(view);
@@ -52,7 +53,7 @@ function show(view,navigate=true){
   $('#page-new-auto').className='button '+(view==='auto'?'primary':'secondary');$('#page-eyebrow').textContent='';$('#page-description').hidden=true;
   closeNavigation();toggleRemote(false);
   if(changed){window.scrollTo({top:0,behavior:'instant'});if(navigate)$('#page-title').focus({preventScroll:true});}
-  if(navigate){const url=new URL(location.href);url.pathname=view==='fish'?'/fish':'/';url.search='';if(!['overview','fish'].includes(view))url.searchParams.set('view',view);if(url.href!==location.href)history.pushState({view},'',url);}
+  if(navigate){const url=new URL(location.href);url.pathname=view==='fish'?'/fish':view==='files'?'/files':'/';url.search='';if(!['overview','fish','files'].includes(view))url.searchParams.set('view',view);if(url.href!==location.href)history.pushState({view},'',url);}
   if(changed&&state){render();refresh();}
   document.dispatchEvent(new CustomEvent('workbench:view',{detail:{view}}));
 }
@@ -190,13 +191,13 @@ function scanConfigForm(i){
   const s=i.config,field=(name,label,min,max,unit)=>`<label>${label}<span class="input-unit"><input name="${name}" type="number" min="${min}" max="${max}" value="${escapeHTML(String(s[name]))}" required><span>${unit}</span></span></label>`;
   return `<form id="scan-config-form" class="scan-config"><div class="scan-config-switch"><div><b>启用检查待办</b><small>关闭后到点不再检查，也不能立即执行</small></div><label class="switch"><input name="enabled" type="checkbox" aria-label="启用检查待办" ${i.enabled?'checked':''}><span></span></label></div>`+
     `<label class="span-two">检查时刻<input name="times" type="text" value="${escapeHTML(i.times.join(', '))}" placeholder="09:00, 14:00, 20:00" required><small>逗号分隔，24 小时制，最多 8 个</small></label>`+
-    `<div class="form-grid">${field('lookback_hours','回看对话',1,720,'小时')}${field('mail_lookback_days','回看邮件',0,14,'天')}${field('horizon_hours','关注未来',1,168,'小时')}${field('max_per_run','每轮最多安排',1,20,'条')}</div>`+
-    `<p class="field-hint">回看邮件填 0 则不读邮箱。通知时段、每天上限等提醒规则在设置里，对所有提醒生效。</p>`+
+    `<div class="form-grid">${field('horizon_hours','关注未来',1,168,'小时')}${field('max_per_run','每轮最多安排',1,20,'条')}</div>`+
+    `<p class="field-hint">读取范围与有效期在各个资料来源中设置。通知时段和每日上限在设置中统一管理。</p>`+
     `<div class="scan-config-foot"><span class="muted" data-scan-config-state role="status"></span><button class="button primary" type="submit">保存</button></div></form>`;
 }
 async function saveScanConfig(form){
   const f=form.elements,button=form.querySelector('[type=submit]'),status=form.querySelector('[data-scan-config-state]');
-  const body={id:'nightly-scan',enabled:f.enabled.checked,times:f.times.value.trim(),lookback_hours:Number(f.lookback_hours.value),mail_lookback_days:Number(f.mail_lookback_days.value),horizon_hours:Number(f.horizon_hours.value),max_per_run:Number(f.max_per_run.value)};
+  const body={id:'nightly-scan',enabled:f.enabled.checked,times:f.times.value.trim(),horizon_hours:Number(f.horizon_hours.value),max_per_run:Number(f.max_per_run.value)};
   button.disabled=true;status.textContent='正在保存…';
   try{await api('/api/schedule/config',body);delete form.dataset.dirty;notice('检查待办设置已保存。');await refresh();const node=$('[data-scan-config-state]');if(node)node.textContent='已保存';}
   catch(error){status.textContent=error.message;}finally{button.disabled=false;}
@@ -245,10 +246,13 @@ const runLabels={completed:'完成',partial:'部分完成',failed:'失败',inter
 function renderInspection(){
   const i=state.inspection;if(!i)return;const view=inspectionState(i),latest=i.runs.find(r=>r.apply&&r.status!=='running');
   const facts=[i.failure_streak&&latest?.error?'原因：'+compactText(latest.error,140):'',view.level==='bad'?view.line:'',i.next_at?'下次 '+dateShort(i.next_at):'',i.times.length?'每天 '+i.times.join('、'):''].filter(Boolean).join(' · ');
-  paint('#inspection-status',`<div class="inspection-summary">${badge(levelStatus[view.level]||'',view.label)}<h2>${escapeHTML(view.level==='bad'?'最近的检查没有成功，事项可能有遗漏':view.line)}</h2><p>${escapeHTML(facts)}</p></div><div class="inspection-actions"><button class="button primary" data-trigger-definition="${INSPECTION_ID}" ${i.enabled&&!i.running&&!i.retry_at?'':'disabled'}>立即检查</button></div>`);
+  paint('#inspection-status',`<div class="inspection-summary">${badge(levelStatus[view.level]||'',view.label)}<h2>${escapeHTML(view.level==='bad'?'最近的检查没有成功，事项可能有遗漏':view.line)}</h2><p>${escapeHTML(facts)}</p></div><div class="inspection-actions"><button class="button secondary" data-go="runs">查看检查记录</button><button class="button primary" data-trigger-definition="${INSPECTION_ID}" ${i.enabled&&!i.running&&!i.retry_at?'':'disabled'}>立即检查</button></div>`);
   $('#inspection-sources-at').textContent=i.sources_at?'来自 '+dateShort(i.sources_at)+' 的检查':'';
   paint('#inspection-sources',i.sources.length?i.sources.map(x=>`<li class="source-item"><span class="state-dot ${x.ok?'good':'bad'}" aria-hidden="true"></span><span class="source-name">${escapeHTML(x.label)}</span><span class="source-state${x.ok?'':' bad'}" title="${escapeHTML(x.error)}">${x.ok?'读取成功':escapeHTML(compactText(x.error||'读取失败',60))}</span></li>`).join(''):`<li>${empty('还没有读取记录')}</li>`);
   if(!$('#scan-config-form')?.dataset.dirty)paint('#inspection-config',scanConfigForm(i));
+}
+function renderInspectionRecords(){
+  const i=state.inspection;if(!i)return;
   const filter=$('#run-filter').value,rows=i.runs.filter(r=>filter==='all'||(filter==='issues'?['failed','partial','interrupted'].includes(r.status):filter==='apply'?r.apply:!r.apply));
   $('#count-runs').textContent=`最近 ${i.runs.length} 次检查`+(i.run_count>i.runs.length?` / 共 ${i.run_count} 次`:'');
   paint('#runs-body',rows.length?rows.map(r=>`<tr><td class="numeric-date">${titleButton('run',r.id,date(r.started_at))}${r.apply?'':'<span class="badge">预览</span>'}</td><td data-label="结果">${badge(r.status,runLabels[r.status])}</td><td data-label="说明" class="run-note">${escapeHTML(r.error?compactText(r.error,120):r.summary||'—')}</td><td class="action-cell">${rowButton('run',r.id)}</td></tr>`).join(''):emptyRow(4,'没有对应的检查记录'));
@@ -262,7 +266,7 @@ function renderModelSettings(){
 }
 function render(){
   if(!state)return;
-  const draw={overview:renderOverview,work:renderWork,auto:renderAuto,items:renderItems,inspection:renderInspection,settings:renderModelSettings};
+  const draw={overview:renderOverview,work:renderWork,auto:renderAuto,items:renderItems,inspection:renderInspection,runs:renderInspectionRecords,settings:renderModelSettings};
   draw[currentView]?.();renderTunnel();
   if(currentView==='settings'&&!dirty&&!saving){
     for(const [key,value] of Object.entries(state.settings)){const field=$('#settings-form').elements.namedItem(key);if(field){if(field.type==='checkbox')field.checked=value;else field.value=value;}}
@@ -293,7 +297,7 @@ async function runDetail(id){try{
   const follow=result.followups||{};if(follow.created?.length)content+=section('后续安排',listMarkup(follow.created,x=>escapeHTML(x.title)+`<p class="sub">${date(x.at)} · ${x.kind==='remind'?'到点提醒':'到点查询'}</p>`));if(follow.skipped?.length)content+=section('未接受的安排',listMarkup(follow.skipped,x=>escapeHTML(x.reason||'未接受')));if(result.say?.task_id)content+=section('现在说一句',paragraph('已排入通知队列，马上发出。'));
   if(result.state_updates?.length)content+=section('事项进展',listMarkup(result.state_updates,x=>escapeHTML(itemTitle(x.item_id))+`<p class="sub">${escapeHTML(x.evidence||x.new_status||'已记录进展')}</p>`));
   if(result.errors?.length)content+=section('处理异常',listMarkup(result.errors,x=>escapeHTML(typeof x==='string'?x:x.error||x.reason||'处理未完成')));
-  if(sources.length)content+=section('数据来源',sources.map(([key,value])=>`<div class="source-row"><span>${escapeHTML(sourceNames[key]||key)}</span>${badge(value.ok?'completed':'failed',value.ok?'读取成功':'读取失败')}</div>${value.error?`<p class="sub">${escapeHTML(value.error)}</p>`:''}`).join(''));
+  if(sources.length)content+=section('数据来源',sources.map(([key,value])=>`<div class="source-row"><span>${escapeHTML(value.label||sourceNames[key]||key)}</span>${badge(value.ok?'completed':'failed',value.ok?'读取成功':'读取失败')}</div>${value.error?`<p class="sub">${escapeHTML(value.error)}</p>`:''}`).join(''));
   content+=technical(r);openDetail('运行详情',content);
 }catch(error){notice(error.message,true);}}
 function taskDetail(id){const execution=(state.task_view?.executions||[]).find(r=>r.task_id===id);return definitionDetail(execution?.definition_id||'task:'+id);}
@@ -329,7 +333,7 @@ $('#tunnel-copy').addEventListener('click',async()=>{const field=$('#tunnel-url'
 $('#menu-toggle').addEventListener('click',()=>{toggleRemote(false);window.WorkbenchNavigation.toggle();});$('#nav-close').addEventListener('click',()=>window.WorkbenchNavigation.collapse());$('#nav-scrim').addEventListener('click',()=>closeNavigation(true));
 $('#refresh').addEventListener('click',()=>refresh(true));document.addEventListener('submit',event=>{if(event.target.id==='scan-config-form'){event.preventDefault();saveScanConfig(event.target);}});$('#close-dialog').addEventListener('click',()=>$('#detail-dialog').close());
 for(const id of ['task-search','item-search'])$('#'+id).addEventListener('input',()=>{if(state)({ 'task-search':renderWork,'item-search':renderItems})[id]();});
-$('#item-filter').addEventListener('change',()=>{if(state)renderItems();});$('#task-scope').addEventListener('change',async event=>{workScope=event.target.value;if(workScope==='all'){scopedExecutions=null;renderWork();}else await openDefinitionRuns(workScope);});$('#run-filter').addEventListener('change',()=>{if(state)renderInspection();});
+$('#item-filter').addEventListener('change',()=>{if(state)renderItems();});$('#task-scope').addEventListener('change',async event=>{workScope=event.target.value;if(workScope==='all'){scopedExecutions=null;renderWork();}else await openDefinitionRuns(workScope);});$('#run-filter').addEventListener('change',()=>{if(state)renderInspectionRecords();});
 document.addEventListener('keydown',event=>{
   if(event.key!=='Tab'||!document.body.classList.contains('nav-open'))return;
   const nodes=[...$('#navigation').querySelectorAll('a[href],button:not(:disabled),summary')]
@@ -408,8 +412,9 @@ document.addEventListener('click',async event=>{
   try{const result=await api('/api/items/progress',itemRequests.get(key));itemRequests.delete(key);await refresh();if($('#detail-dialog').open&&$('#detail-title').textContent==='事项详情')itemDetail(itemId);notice(result.item.is_completed?(result.sync_pending?'已标记完成，正在停止已安排的飞书提醒。':'已标记完成，后续跟进已停止。'):'已恢复跟进，将在后续检查中重新评估。');}catch(error){notice(error.message,true);}finally{document.querySelectorAll('[data-item-action]').forEach(button=>{if(button.dataset.itemId===itemId)button.disabled=false;});}
 });
 function routeView(url=new URL(location.href)){
-  const view=url.pathname==='/fish'?'fish':url.searchParams.get('view')||url.searchParams.get('fish')||'overview';
-  return names[view]?view:view==='execution'?'activity':view==='runs'?'inspection':'overview';
+  const view=url.pathname==='/files'?'files':url.pathname==='/fish'?'fish':url.searchParams.get('view')||url.searchParams.get('fish')||'overview';
+  if(view==='local-windows')return 'daxiaojie';
+  return names[view]?view:view==='execution'?'activity':'overview';
 }
 let locationRevision=0;
 async function openLocation(value,navigate=false){
@@ -432,7 +437,7 @@ async function openLocation(value,navigate=false){
 window.addEventListener('popstate',()=>openLocation(new URL(location.href)));
 window.Workbench={show,openLink:url=>openLocation(url,true)};
 document.addEventListener('DOMContentLoaded',()=>openLocation(new URL(location.href)));
-$('#confirm-ok').addEventListener('click',()=>$('#confirm-dialog').close('ok'));$('#confirm-cancel').addEventListener('click',()=>$('#confirm-dialog').close('cancel'));show(routeView(),false);taskFields();refresh();setInterval(()=>{if(!document.hidden&&['overview','work','auto','items','inspection','settings'].includes(currentView))refresh();},5000);
+$('#confirm-ok').addEventListener('click',()=>$('#confirm-dialog').close('ok'));$('#confirm-cancel').addEventListener('click',()=>$('#confirm-dialog').close('cancel'));show(routeView(),false);taskFields();refresh();setInterval(()=>{if(!document.hidden&&['overview','work','auto','items','inspection','runs','settings'].includes(currentView))refresh();},5000);
 
 const judgeAnswerKeys=new Map();
 document.addEventListener('submit',async event=>{

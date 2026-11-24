@@ -19,7 +19,8 @@
     if (!response.ok) throw Error(body.error || '读取失败');
     return body;
   }
-  function formatted(text) {
+  function formatted(text,visuals=false) {
+    if(window.ChatMarkdown)return ChatMarkdown.render(text,{className:'history-message-body markdown-body',complete:true,visuals});
     const body = document.createElement('div'); body.className = 'history-message-body markdown-body';
     if (!window.marked || !window.DOMPurify) { body.textContent = text; return body; }
     body.append(DOMPurify.sanitize(marked.parse(text,{gfm:true,breaks:true}),{
@@ -29,11 +30,12 @@
     }));
     body.querySelectorAll('a').forEach(link => {
       try {
-        const url = new URL(link.getAttribute('href'));
+        const url = new URL(link.getAttribute('href'), location.href);
         if (!['http:','https:'].includes(url.protocol)) throw Error();
         link.target = '_blank'; link.rel = 'noopener noreferrer';
       } catch { link.removeAttribute('href'); }
     });
+    window.ChatArtifacts?.enhance(body);
     return body;
   }
 
@@ -170,13 +172,12 @@
       const article = document.createElement('article'); article.className = 'history-message ' + row.role;
       article.dataset.event = row.event_id;
       const head = document.createElement('div'); head.className = 'history-message-head';
-      const who = document.createElement('b'), when = document.createElement('time'), copy = document.createElement('button');
+      const who = document.createElement('b'), when = document.createElement('time');
       who.textContent = isQuestion ? '你' : detail.actors.join(' / ');
-      when.textContent = labelTime(row.at); copy.type = 'button'; copy.textContent = '复制'; copy.className = 'history-copy';
-      copy.addEventListener('click',async()=>{try {await navigator.clipboard.writeText(row.text);copy.textContent='已复制';}catch {copy.textContent='复制未成功';}});
-      head.append(who,when,copy); article.append(head);
+      when.textContent = labelTime(row.at);
+      head.append(who,when); article.append(head);
       let body;
-      if (!isQuestion) body = formatted(row.text);
+      if (!isQuestion) body = formatted(row.text,!detail.actors.includes('小鱼'));
       else {body = document.createElement('div');body.className = 'history-message-body';body.textContent = row.text;}
       const long = row.text.length > (isQuestion ? 550 : 2400) || row.text.split('\n').length > (isQuestion ? 12 : 40);
       if (long) {
@@ -192,6 +193,7 @@
         expand.addEventListener('click',()=>{expandedBodies.has(key) ? expandedBodies.delete(key) : expandedBodies.add(key);apply();});
         apply(); article.append(expand);
       } else article.append(body);
+      const actions=window.ChatActions?.create(row.text,{question:isQuestion});if(actions)article.append(actions);
       return article;
     }
     function toolNode(row) {
@@ -218,6 +220,7 @@
       const fragment = document.createDocumentFragment(), groups = turns();
       for (const turn of groups) {
         const section = document.createElement('section'); section.className = 'history-turn';
+        section.dataset.turn = turn.question?.event_id || turn.rows[0]?.event_id || '';
         if (turn.question) section.append(messageNode(turn.question,true));
         else {const continuation=document.createElement('p');continuation.className='history-continuation';continuation.textContent='前文接续';section.append(continuation);}
         const answers = turn.rows.filter(row=>row.kind==='text' && row.role==='assistant');
@@ -237,7 +240,8 @@
         else if (turn.question) {const note=document.createElement('p');note.className='history-no-answer';note.textContent='这段记录中还没有回复正文。';section.append(note);}
         fragment.append(section);
       }
-      list.replaceChildren(fragment);
+      if(window.ChatMarkdown){const next=document.createElement('div');next.append(fragment);ChatMarkdown.update(list,next,{attributes:false});}
+      else list.replaceChildren(fragment);
       $('.history-turn-count').textContent = `已显示 ${groups.length} 轮对话`;
       if (preserve) {
         const same = [...list.querySelectorAll('[data-event]')].find(node=>node.dataset.event === anchorId);

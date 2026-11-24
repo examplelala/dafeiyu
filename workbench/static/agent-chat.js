@@ -6,6 +6,7 @@ if(!sections.length)return;
 const token=document.querySelector('meta[name=reminder-token]').content;
 
 function markdown(content){
+  if(window.ChatMarkdown)return ChatMarkdown.render(content,{complete:false});
   const body=document.createElement('div');body.className='markdown-body';
   if(!window.marked||!window.DOMPurify){body.textContent=content;return body;}
   const fragment=DOMPurify.sanitize(marked.parse(content,{gfm:true,breaks:true}),{
@@ -20,13 +21,32 @@ function markdown(content){
     const wrap=document.createElement('div');wrap.className='markdown-table';wrap.style.overflowX='auto';
     table.replaceWith(wrap);wrap.append(table);
   });
-  body.append(fragment);return body;
+  body.append(fragment);window.ChatArtifacts?.enhance(body);return body;
 }
 
 async function api(path,body){
   const r=await fetch(path,{method:body===undefined?'GET':'POST',headers:{'X-Reminder-Token':token,'Content-Type':'application/json'},...(body!==undefined?{body:JSON.stringify(body)}:{})});
   let data;try{data=await r.json();}catch{throw Error('服务暂时不可用，请稍后重试。');}
   if(!r.ok)throw Error(typeof data.error==='string'?data.error:'操作失败');return data;
+}
+
+const MAX_IMAGES=4,MAX_IMAGE_BYTES=10*1024*1024;
+// Large photos are re-encoded in the browser so uploads stay quick; small or animated images pass through.
+async function prepareImage(file){
+  if(!/^image\/(png|jpeg|gif|webp|bmp)$/.test(file.type))throw Error('仅支持 PNG、JPEG、GIF、WebP 或 BMP 图片');
+  let blob=file;
+  if(file.type!=='image/gif'&&file.size>1.5*1024*1024&&window.createImageBitmap){
+    try{
+      const bitmap=await createImageBitmap(file),scale=Math.min(1,2560/Math.max(bitmap.width,bitmap.height));
+      const canvas=document.createElement('canvas');canvas.width=Math.round(bitmap.width*scale);canvas.height=Math.round(bitmap.height*scale);
+      canvas.getContext('2d').drawImage(bitmap,0,0,canvas.width,canvas.height);bitmap.close?.();
+      const smaller=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',0.88));
+      if(smaller&&smaller.size<file.size)blob=smaller;
+    }catch{}
+  }
+  if(blob.size>MAX_IMAGE_BYTES)throw Error('单张图片不能超过 10 MB');
+  const data=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(',')[1]||'');reader.onerror=()=>reject(Error('图片读取失败'));reader.readAsDataURL(blob);});
+  return {data,url:URL.createObjectURL(blob)};
 }
 
 function el(tag,className,text){const node=document.createElement(tag);if(className)node.className=className;if(text!==undefined)node.textContent=text;return node;}
@@ -43,7 +63,8 @@ function avatar(info,className,size){
 // Each assistant gets its own role line so switching feels like talking to someone else.
 const PERSONA={
   bailong:{role:'Codex · 工程助手',empty:'白龙在这里。交给它一段代码、一个脚本或一次排查吧。'},
-  daxiaojie:{role:'Claude Code · 主力助手',empty:'大小姐在这里。说说今天要推进什么。'}
+  daxiaojie:{role:'Claude Code · 主力助手',empty:'大小姐在这里。说说今天要推进什么。'},
+  inbox:{role:'飞书文字 · 不接入 AI',empty:'在这里或飞书私聊中发送文字，两端都能查看和复制。'}
 };
 
 function buildView(root,info){
@@ -59,10 +80,10 @@ function buildView(root,info){
           '<div class="agent-heading-actions">'+
             '<span class="agent-presence"><i aria-hidden="true"></i><span>连接中</span></span>'+
             '<div class="agent-toolbar" role="toolbar" aria-label="'+info.name+'的会话操作" data-focus-slot>'+
-              '<button type="button" class="agent-tool agent-stop" data-stop hidden><i aria-hidden="true"></i><span class="tool-label">停止任务</span></button>'+
-              '<button type="button" class="agent-tool focus-only" data-sessions-open aria-expanded="false" aria-controls="agent-sessions-'+info.id+'"><span aria-hidden="true">☰</span><span class="tool-label">会话</span></button>'+
-              '<button type="button" class="agent-tool focus-only" data-new-session-quick><span aria-hidden="true">＋</span><span class="tool-label">新会话</span></button>'+
-              '<button type="button" class="agent-tool agent-open" data-open><span aria-hidden="true">↗</span><span class="tool-label">在飞书中打开</span></button>'+
+              '<button type="button" class="agent-tool agent-stop" data-stop data-tooltip="停止任务" aria-label="停止任务" hidden><i aria-hidden="true"></i><span class="tool-label">停止任务</span></button>'+
+              '<button type="button" class="agent-tool focus-only" data-sessions-open data-tooltip="会话" aria-label="会话" aria-expanded="false" aria-controls="agent-sessions-'+info.id+'"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg><span class="tool-label">会话</span></button>'+
+              '<button type="button" class="agent-tool focus-only" data-new-session-quick data-tooltip="新会话" aria-label="新会话"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span class="tool-label">新会话</span></button>'+
+              '<button type="button" class="agent-tool agent-open" data-open data-tooltip="在飞书中打开" aria-label="在飞书中打开"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3h7v7m0-7L10 14M10 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-5"/></svg><span class="tool-label">在飞书中打开</span></button>'+
             '</div>'+
           '</div>'+
         '</div>'+
@@ -73,8 +94,9 @@ function buildView(root,info){
         '<div class="agent-error" role="alert" hidden></div>'+
         '<form class="agent-composer chat-composer">'+
           '<label class="sr-only" for="agent-input-'+info.id+'">和'+info.name+'说句话</label>'+
-          '<textarea id="agent-input-'+info.id+'" rows="1" maxlength="1800" placeholder="聊点什么，或交给'+info.name+'一件事…" required></textarea>'+
-          '<div class="composer-foot"><small data-send-hint>Enter 发送 · Shift + Enter 换行</small><button type="submit" data-send disabled>发送 ↗</button></div>'+
+          '<div class="agent-attachments" data-attachments hidden></div>'+
+          '<textarea id="agent-input-'+info.id+'" rows="1" maxlength="1800" placeholder="聊点什么，或交给'+info.name+'一件事…"></textarea>'+
+          '<div class="composer-foot"><button type="button" class="agent-attach" data-attach data-tooltip="添加图片（最多 '+MAX_IMAGES+' 张，也可直接粘贴或拖入）" aria-label="添加图片"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.6"/><path d="m4 18 5-5 3.5 3.5L16 13l4 4"/></svg></button><input type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/bmp" multiple hidden data-file><small data-send-hint>Enter 发送 · Shift + Enter 换行</small><button type="submit" data-send disabled>发送 ↗</button></div>'+
         '</form>'+
         '<p class="agent-note chat-note">消息以你的飞书身份发送，与飞书同步。</p>'+
       '</section>'+
@@ -89,6 +111,15 @@ function buildView(root,info){
   $('.agent-composer textarea').title='Enter 发送 · Shift + Enter 换行 · / 开头是命令（如 /new、/list）';
   $('h2').textContent=info.name;$('.eyebrow').textContent=persona.role;
   $('.agent-avatar').replaceWith(avatar(info,'agent-avatar',48));
+  if(info.text_only){
+    root.classList.add('text-inbox-view');
+    for(const selector of ['.agent-aside','[data-sessions-toggle]','[data-sessions-open]','[data-new-session-quick]','[data-attach]'])$(selector).hidden=true;
+    const input=$('.agent-composer textarea');
+    input.maxLength=100000;input.placeholder='输入或粘贴文字，发送到飞书文本箱…';
+    input.title='Enter 发送 · Shift + Enter 换行';
+    $('label[for="agent-input-'+info.id+'"]').textContent='文本箱文字';
+    $('.agent-note').textContent='文字与飞书私聊同步，保留原文，不调用 AI。';
+  }
   return {root,$,info,
     title:$('h2'),connection:$('.agent-connection'),presence:$('.agent-presence'),
     messages:$('.agent-messages'),latest:$('[data-latest]'),error:$('.agent-error'),
@@ -96,7 +127,8 @@ function buildView(root,info){
     sessions:$('.agent-session-list'),open:$('[data-open]'),newSession:$('[data-new-session]'),
     sessionsToggle:$('[data-sessions-toggle]'),hint:$('[data-send-hint]'),
     sessionsOpen:$('[data-sessions-open]'),newQuick:$('[data-new-session-quick]'),stop:$('[data-stop]'),
-    sessionChip:$('.agent-session-chip'),aside:$('.agent-aside'),empty:persona.empty};
+    sessionChip:$('.agent-session-chip'),aside:$('.agent-aside'),empty:persona.empty,
+    attachments:$('[data-attachments]'),attach:$('[data-attach]'),file:$('[data-file]')};
 }
 
 function renderCard(view,card){
@@ -132,9 +164,30 @@ function renderRow(view,row){
   const who=user?'你':view.info.name;
   if(!user)node.append(avatar(view.info,'agent-message-avatar',34));
   const content=el('div','agent-msg-content');content.append(el('small',null,who+(row.time?' · '+row.time:'')+(row.delivery?' · '+row.delivery:'')));
-  if(row.type==='text')content.append(el('p','agent-text',row.text||''));
+  if(row.type==='text'){
+    if(row.text||!(row.images||row.previews||[]).length){
+      const body=user||view.info.text_only?el('p','agent-text',row.text||''):markdown(row.text||'');
+      body.classList.add('agent-text');content.append(body);
+    }
+  }
   else if(row.type==='card'&&row.card)content.append(renderCard(view,row.card));
-  else content.append(el('p','agent-text',row.text||'该消息请在飞书中查看'));
+  else content.append(el('div','agent-text',row.text||'该消息请在飞书中查看'));
+  const sources=(row.previews||[]).concat((row.images||[]).map(key=>'/api/agents/'+view.info.id+'/images/'+encodeURIComponent(row.id)+'/'+encodeURIComponent(key)));
+  if(sources.length){
+    const gallery=el('div','agent-images');
+    for(const src of sources){
+      const link=document.createElement('a');link.href=src;link.target='_blank';link.rel='noopener';
+      const img=document.createElement('img');img.src=src;img.alt='图片';img.loading='lazy';img.decoding='async';
+      img.addEventListener('error',()=>{link.replaceWith(el('span','agent-image-missing','图片暂时无法显示，可在飞书中查看'));},{once:true});
+      link.append(img);gallery.append(link);
+    }
+    content.append(gallery);
+  }
+  if(!user||view.info.text_only){
+    const text=row.type==='card'&&row.card?[row.card.title,row.card.markdown].filter(Boolean).join('\n\n'):row.text;
+    window.ChatActions?.attach(content.querySelector(':scope>.agent-text,:scope>.agent-card')||content,text);
+    if(view.info.text_only)content.querySelector('.chat-copy')?.setAttribute('aria-label','复制文字');
+  }
   node.append(content);
   return node;
 }
@@ -144,13 +197,45 @@ function init(root,info){
   let busy=false,sessionKey='',polling=null,rows=[],source=null,streamCursor=0,snapshotCursor=-1;
   const changes=new Map(),pending=new Map();
   const draftKey='dafeiyu.agent.'+info.id+'.draft';
-  try{view.input.value=(sessionStorage.getItem(draftKey)||'').slice(0,1800);}catch{}
+  try{view.input.value=(sessionStorage.getItem(draftKey)||'').slice(0,info.text_only?100000:1800);}catch{}
+  let attachments=[],preparing=0;
+  function renderAttachments(){
+    view.attachments.replaceChildren();view.attachments.hidden=!attachments.length&&!preparing;
+    attachments.forEach((item,index)=>{
+      const chip=el('span','agent-attachment');const img=document.createElement('img');img.src=item.url;img.alt='待发送图片 '+(index+1);
+      const remove=el('button',null,'×');remove.type='button';remove.setAttribute('aria-label','移除图片 '+(index+1));
+      remove.addEventListener('click',()=>{attachments.splice(index,1);renderAttachments();updateComposer();});
+      chip.append(img,remove);view.attachments.append(chip);
+    });
+    if(preparing)view.attachments.append(el('span','agent-attachment-loading','正在处理图片…'));
+    view.attach.disabled=busy||attachments.length+preparing>=MAX_IMAGES;
+  }
+  async function addFiles(files){
+    if(info.text_only){showError('文本箱只发送文字');return false;}
+    const images=[...files].filter(file=>file.type.startsWith('image/'));if(!images.length)return false;
+    const room=MAX_IMAGES-attachments.length-preparing;
+    if(images.length>room)showError('一次最多发送 '+MAX_IMAGES+' 张图片，多余的已忽略。');else showError('');
+    const accepted=images.slice(0,Math.max(0,room));preparing+=accepted.length;renderAttachments();updateComposer();
+    for(const file of accepted){
+      try{attachments.push(await prepareImage(file));}catch(e){showError(e.message);}
+      finally{preparing--;renderAttachments();updateComposer();}
+    }
+    return true;
+  }
+  view.attach.addEventListener('click',()=>view.file.click());
+  view.file.addEventListener('change',()=>{addFiles(view.file.files);view.file.value='';});
+  view.input.addEventListener('paste',e=>{if(info.text_only)return;const files=[...(e.clipboardData?.files||[])];if(files.some(f=>f.type.startsWith('image/'))){e.preventDefault();addFiles(files);}});
+  view.form.addEventListener('dragover',e=>{if([...(e.dataTransfer?.types||[])].includes('Files')){e.preventDefault();view.form.classList.add('dragging');}});
+  view.form.addEventListener('dragleave',e=>{if(!view.form.contains(e.relatedTarget))view.form.classList.remove('dragging');});
+  view.form.addEventListener('drop',e=>{view.form.classList.remove('dragging');if(e.dataTransfer?.files?.length){e.preventDefault();addFiles(e.dataTransfer.files);}});
   function updateComposer(){
-    view.send.disabled=busy||!view.input.value.trim();
+    view.send.disabled=busy||preparing>0||(!view.input.value.trim()&&!attachments.length);
+    view.attach.disabled=busy||attachments.length+preparing>=MAX_IMAGES;
     view.send.setAttribute('aria-busy',String(busy));
     view.send.textContent=busy?'发送中…':'发送 ↗';
-    view.input.style.height='auto';view.input.style.height=Math.min(180,Math.max(parseFloat(getComputedStyle(view.input).minHeight)||56,view.input.scrollHeight))+'px';
-    view.hint.textContent=matchMedia('(pointer:coarse)').matches?'回车换行 · 点击发送 · / 开头是命令':'Enter 发送 · Shift + Enter 换行 · / 开头是命令';
+    view.input.style.height='auto';const minimum=parseFloat(getComputedStyle(view.input).minHeight)||56;
+    view.input.style.height=Math.min(180,Math.max(minimum,view.input.value?view.input.scrollHeight:minimum))+'px';
+    view.hint.textContent=(matchMedia('(pointer:coarse)').matches?'回车换行 · 点击发送':'Enter 发送 · Shift + Enter 换行')+(info.text_only?'':' · / 开头是命令');
     try{sessionStorage.setItem(draftKey,view.input.value);}catch{}
   }
   updateComposer();
@@ -195,6 +280,7 @@ function init(root,info){
     return at||0;
   }
   function runningTask(){
+    if(info.text_only)return null;
     for(let i=rows.length-1;i>=0;i--){
       const row=rows[i];
       if(row.sender!=='bot'||row.type!=='card'||!row.card)continue;
@@ -210,7 +296,7 @@ function init(root,info){
     const waiting=stopping&&Date.now()-stopping<20000;
     view.stop.hidden=!task;view.stop.disabled=!!waiting;
     view.stop.querySelector('.tool-label').textContent=waiting?'停止中…':'停止任务';
-    view.stop.title=task?info.name+'正在执行任务（'+(task.card.markdown||'').split(String.fromCharCode(10))[0].slice(0,40)+'），点击发送 /stop':'';
+    view.stop.dataset.tooltip=task?info.name+'正在执行任务（'+(task.card.markdown||'').split(String.fromCharCode(10))[0].slice(0,40)+'），点击发送 /stop':'';
     root.classList.toggle('agent-running',!!task);
     if(task)setPresence(true,'运行中');
     else if(view.presence.lastElementChild.textContent==='运行中')setPresence(true,'在线');
@@ -272,7 +358,7 @@ function init(root,info){
 
   function renderMessages(){
     const list=view.messages,nearBottom=list.scrollHeight-list.scrollTop-list.clientHeight<72,top=list.scrollTop;
-    const display=rows.concat([...pending.values()].map(p=>({id:p.id,sender:'user',type:'text',text:p.text,delivery:p.delivery})));
+    const display=rows.concat([...pending.values()].map(p=>({id:p.id,sender:'user',type:'text',text:p.text,delivery:p.delivery,previews:p.previews})));
     const wanted=new Set(display.map(row=>row.id));
     for(const child of [...list.children])if(!wanted.has(child.dataset.messageId))child.remove();
     const existing=new Map([...list.children].map(node=>[node.dataset.messageId,node]));
@@ -281,7 +367,8 @@ function init(root,info){
       const key=JSON.stringify(row);let node=existing.get(row.id);
       if(!node||node.dataset.signature!==key){
         const next=renderRow(view,row);next.dataset.messageId=row.id;next.dataset.signature=key;
-        if(node)node.replaceWith(next);node=next;
+        if(node&&window.ChatMarkdown)node=ChatMarkdown.update(node,next);
+        else{if(node)node.replaceWith(next);node=next;}
       }
       const expected=previous?previous.nextSibling:list.firstChild;
       if(expected!==node)list.insertBefore(node,expected);
@@ -317,6 +404,7 @@ function init(root,info){
   }
 
   function syncStream(){
+    if(info.text_only)return;
     const visible=!root.hidden&&!document.hidden;
     if(!visible){if(source)source.close();source=null;return;}
     if(source||!window.EventSource)return;
@@ -340,6 +428,7 @@ function init(root,info){
   async function refreshState(){
     const data=await api('/api/agents/'+info.id+'/state');
     view.openUrl=data.open_url;view.info.name=data.name||view.info.name;
+    if(info.text_only)return;
     renderSessions(data);
     if(!source||source.readyState!==EventSource.OPEN)view.connection.textContent=data.available?'正在连接消息同步…':'尚未发现 cc-connect 会话，仍可直接发送消息。';
   }
@@ -357,6 +446,7 @@ function init(root,info){
     rows=[...merged.values()].slice(-50);
     for(const row of rows)reconcile(row,0);
     renderMessages();
+    if(info.text_only)view.connection.textContent='文字已同步，每 3 秒自动更新。';
   }
 
   async function refresh(afterSend=false){
@@ -370,14 +460,21 @@ function init(root,info){
   }
 
   async function send(text,isCommand){
+    if(info.text_only&&isCommand)return;
     if(busy)return;
-    if(!isCommand){text=(view.input.value||'').trim();if(!text)return;}
-    const draft={id:'pending-'+Date.now()+'-'+Math.random().toString(36).slice(2),text,delivery:'发送中…',after:streamCursor};
+    const images=isCommand?[]:attachments;
+    if(!isCommand){
+      text=info.text_only?(view.input.value||''):(view.input.value||'').trim();
+      if((!text.trim()&&!images.length)||preparing)return;
+      if(info.text_only&&new TextEncoder().encode(text).length>120000){showError('文字超过 120 KB，请拆分后发送');return;}
+    }
+    const draft={id:'pending-'+Date.now()+'-'+Math.random().toString(36).slice(2),text,delivery:images.length?'上传图片中…':'发送中…',after:streamCursor,previews:images.map(item=>item.url)};
     pending.set(draft.id,draft);
-    if(!isCommand)view.input.value='';
+    if(!isCommand){view.input.value='';attachments=[];renderAttachments();}
     busy=true;showError('');view.input.disabled=true;updateComposer();renderMessages();
     try{
-      const result=await api('/api/agents/'+info.id+'/send',{text});
+      const result=await api('/api/agents/'+info.id+'/send',images.length?{text,images:images.map(item=>item.data)}:{text});
+      if(images.length)setTimeout(()=>images.forEach(item=>URL.revokeObjectURL(item.url)),60000);
       draft.delivery='已发送';draft.serverId=result.message?.id||result.message_id;
       if(result.message){
         const index=rows.findIndex(row=>row.id===result.message.id);
@@ -391,7 +488,7 @@ function init(root,info){
     }catch(e){
       if(!draft.confirmed){
         draft.delivery='发送未确认';showError(e.message);
-        if(!isCommand)view.input.value=text;
+        if(!isCommand){view.input.value=text;if(images.length&&!attachments.length){attachments=images;renderAttachments();}}
       }
     }finally{
       busy=false;view.input.disabled=false;updateComposer();renderMessages();
@@ -412,7 +509,7 @@ function init(root,info){
   window.addEventListener('pageshow',visibleRefresh);
   visibleRefresh();
   // History is for recovery; new replies arrive through the event stream.
-  setInterval(()=>{if(!root.hidden&&!document.hidden)refresh();},30000);
+  setInterval(()=>{if(!root.hidden&&!document.hidden)refresh();},info.text_only?3000:30000);
   view.sendCommand=send;
 }
 
@@ -420,7 +517,11 @@ async function boot(){
   let data;
   try{data=await api('/api/agents');}
   catch{return;} // 尚未登录或服务未就绪：保持导航隐藏
+  window.WorkbenchAgents=data;
+  document.dispatchEvent(new CustomEvent("workbench:agents",{detail:data}));
   const known=new Map(data.agents.map(a=>[a.id,a]));
+  window.WorkbenchNavigation?.setAvailableAgents?.([...known.keys()]);
+  if(document.body.dataset.view==='bailong'&&!known.has('bailong'))window.Workbench?.show('daxiaojie');
   document.querySelectorAll('[data-agent-nav]').forEach(button=>{
     const info=known.get(button.dataset.view);button.hidden=!info;
     if(info){const icon=button.querySelector('[data-icon]');if(icon)icon.replaceWith(avatar(info,'agent-nav-avatar',20));}

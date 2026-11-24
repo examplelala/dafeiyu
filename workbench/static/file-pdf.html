@@ -1,0 +1,7 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PDF 预览</title><link rel="stylesheet" href="/file-pdf.css"><script type="module" src="/file-pdf.mjs"></script></head>
+<body>
+<nav class="pdf-toolbar" aria-label="PDF 翻页与缩放"><button id="pdf-prev" aria-label="上一页" disabled>‹</button><label><input id="pdf-page" type="number" min="1" value="1" aria-label="页码" disabled><span id="pdf-count">/ …</span></label><button id="pdf-next" aria-label="下一页" disabled>›</button><span class="pdf-divider"></span><button id="pdf-minus" aria-label="缩小" disabled>−</button><button id="pdf-fit" disabled>适应宽度</button><button id="pdf-plus" aria-label="放大" disabled>＋</button></nav>
+<p id="pdf-status" role="status">正在加载 PDF…</p><main id="pdf-viewport" aria-label="文档连续滚动预览" tabindex="0"></main>
+</body></html>

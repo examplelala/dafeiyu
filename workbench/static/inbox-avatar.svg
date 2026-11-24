@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#929fe0"/><stop offset="1" stop-color="#586bb1"/></linearGradient><linearGradient id="fish" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#fff"/><stop offset="1" stop-color="#e1e6ff"/></linearGradient></defs>
+<rect x="8" y="8" width="240" height="240" rx="72" fill="url(#bg)"/>
+<circle cx="65" cy="64" r="10" fill="#dce3ff" opacity=".7"/><circle cx="85" cy="43" r="5" fill="#dce3ff" opacity=".6"/>
+<path d="M185 119Q229 87 221 128Q231 169 186 146" fill="#d8dffc"/>
+<path d="M106 83Q119 55 143 86" fill="#cbd4fb"/>
+<ellipse cx="124" cy="135" rx="80" ry="62" fill="url(#fish)"/>
+<path d="M137 145Q164 129 158 159Q149 170 137 145" fill="#b6c3f1"/>
+<ellipse cx="82" cy="127" rx="6" ry="9" fill="#394672"/><ellipse cx="114" cy="127" rx="6" ry="9" fill="#394672"/>
+<circle cx="80" cy="124" r="2" fill="#fff"/><circle cx="112" cy="124" r="2" fill="#fff"/>
+<ellipse cx="69" cy="145" rx="10" ry="6" fill="#efb2c2" opacity=".8"/><ellipse cx="129" cy="145" rx="10" ry="6" fill="#efb2c2" opacity=".8"/>
+<path d="M91 147Q98 155 105 147" stroke="#626d99" stroke-width="4" fill="none" stroke-linecap="round"/>
+<g transform="translate(133 162)">
+<rect x="0" y="0" width="96" height="72" rx="15" fill="#3f4c80" opacity=".16"/>
+<rect x="-3" y="-5" width="96" height="72" rx="15" fill="#fafbff" stroke="#6a79b6" stroke-width="4"/>
+<path d="m7 10 38 27 38-27" fill="none" stroke="#929fe0" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="m7 55 24-20m52 20L59 35" fill="none" stroke="#cbd4fb" stroke-width="5" stroke-linecap="round"/>
+</g>
+</svg>

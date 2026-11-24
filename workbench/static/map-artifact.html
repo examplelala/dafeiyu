@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>地点地图 · 大肥鱼</title><style>{{STYLE}}</style></head>
+<body>
+<main class="atlas">
+  <header class="atlas-head">
+    <div class="heading"><p class="eyebrow"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 3.1 6.9L22 12l-6.9 3.1L12 22l-3.1-6.9L2 12l6.9-3.1Z"/><path d="m15 9-6 6"/></svg> 大肥鱼 · 地图探索</p><h1 id="title"></h1><p id="summary" class="summary"></p></div>
+    <div class="place-count"><span id="scene-label" class="scene-label"></span><strong id="count"></strong><span>个地点</span></div>
+  </header>
+  <section class="explorer">
+    <div class="map-panel">
+      <div id="map" role="region" aria-label="高德交互地图"></div>
+      <div class="map-placeholder" id="map-placeholder" role="status"><span class="map-orbit" aria-hidden="true">◎</span><strong id="map-status">正在展开地图</strong><p id="map-help">地点信息已准备好，地图加载中…</p><button id="retry" type="button" hidden>重新加载地图</button></div>
+      <div class="map-tools"><span class="city-badge" id="city" hidden></span><button id="fit" type="button" title="让地图显示全部地点" disabled><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 3H3v4m10-4h4v4M3 13v4h4m10-4v4h-4M7 10h6m-3-3v6"/></svg>全部</button><a id="amap-open" target="_blank" rel="noopener noreferrer" title="在高德中打开当前地点或路线">高德打开 ↗</a></div>
+      <button id="map-expand" type="button" class="map-expand" aria-label="放大查看地图">放大地图 ⤢</button>
+      <div class="selection" id="selection" hidden><span class="selection-number" id="selected-number"></span><div><p class="selection-caption">当前选中</p><strong id="selected-name"></strong><p id="selected-address"></p></div><a id="selected-link" target="_blank" rel="noopener noreferrer">高德查看 ↗</a></div>
+    </div>
+    <aside class="places-panel" aria-label="地点与出行信息">
+      <details class="weather-card" id="weather" hidden><summary id="weather-title"></summary><div id="weather-body"></div></details>
+      <div id="explore-context" class="explore-context" hidden></div>
+      <nav class="panel-tabs" id="panel-tabs" aria-label="切换地图信息" hidden><button type="button" id="itinerary-tab" aria-pressed="false" aria-controls="itinerary-panel" hidden>行程安排</button><button type="button" id="routes-tab" aria-pressed="true" aria-controls="route-panel" hidden>出行对比</button><button type="button" id="places-tab" aria-pressed="false" aria-controls="place-panel">地点清单</button></nav>
+      <section class="itinerary-panel" id="itinerary-panel" aria-label="按天查看行程" hidden>
+        <nav id="day-tabs" class="day-tabs" aria-label="选择行程日期"></nav><div id="day-summary" class="day-summary"></div><ol id="day-stops" class="day-stops"></ol>
+      </section>
+      <section class="route-panel" id="route-panel" aria-label="出行方式对比" hidden>
+        <label class="destination-filter" id="destination-filter" hidden>目的地<select id="destination-select" aria-label="选择目的地"></select></label>
+        <p class="route-endpoints" id="route-endpoints" hidden></p>
+        <div class="route-list" id="routes" aria-label="选择出行方案"></div>
+        <section class="route-detail" id="route-detail" aria-label="方案详情" aria-live="polite">
+          <h2 id="route-title"></h2><div id="route-primary" class="route-primary"></div><p id="route-metrics" class="route-metrics" hidden></p>
+          <p id="route-note" class="route-note" hidden></p><details id="route-steps-panel" class="route-steps-panel" hidden><summary id="route-steps-title">分段详情</summary><ol id="route-steps" class="route-steps" hidden></ol></details>
+          <p id="route-geometry" class="route-geometry"></p>
+        </section>
+      </section>
+      <section class="place-panel" id="place-panel" aria-label="地点列表">
+      <div class="places-heading"><h2>地点清单</h2><span id="visible-count"></span></div>
+      <div class="explore-controls" id="explore-controls" hidden><select id="sort" aria-label="地点排序"><option value="original">原始顺序</option><option value="distance">距离从近到远</option><option value="rating">评分从高到低</option><option value="name">名称排序</option></select><button id="compare-toggle" type="button" aria-pressed="false">对比查看</button></div>
+      <label class="search"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5"/><path d="m13 13 4 4"/></svg><input id="search" type="search" placeholder="筛选地点或地址" aria-label="筛选地点或地址"></label>
+      <nav id="groups" class="groups" aria-label="地点分组" hidden></nav>
+      <div id="places" class="places"></div><div class="comparison-wrap" id="point-comparison" hidden></div><p id="empty" class="empty" hidden>没有匹配的地点，试试其他关键词。</p>
+      </section>
+      <section class="point-detail" id="point-detail" aria-label="地点详细信息" hidden><button id="detail-back" type="button" class="detail-back">← 返回清单</button><div id="point-detail-body"></div></section>
+    </aside>
+  </section>
+  <footer class="atlas-foot"><span><i aria-hidden="true"></i><span id="source"></span></span><time id="updated"></time></footer>
+</main>
+<dialog id="map-dialog" class="media-dialog map-dialog" aria-label="大地图"><header><strong id="large-map-title">地图</strong><button id="large-fit" type="button">查看全部</button><a id="large-amap-open" target="_blank" rel="noopener noreferrer">高德打开 ↗</a><button id="map-close" type="button" aria-label="关闭大地图">关闭 ✕</button></header><div id="large-map-stage" class="large-map-stage"></div><p id="large-map-error" hidden>地图暂时未能展开，可关闭后重新加载。</p></dialog>
+<dialog id="photo-dialog" class="media-dialog photo-dialog" aria-label="地点照片大图"><header><strong id="photo-title">地点照片</strong><span id="photo-count"></span><button id="photo-close" type="button" aria-label="关闭照片大图">关闭 ✕</button></header><div class="photo-stage"><button id="photo-prev" type="button" aria-label="上一张照片">‹</button><img id="photo-large" alt=""><button id="photo-next" type="button" aria-label="下一张照片">›</button></div></dialog>
+<script id="map-data" type="application/json">{{DATA}}</script><script>{{SCRIPT}}</script>
+</body></html>
