@@ -45,5 +45,8 @@ def initialize(db):
           args_hash TEXT NOT NULL,status TEXT NOT NULL,result TEXT,error TEXT NOT NULL DEFAULT '',created_at TEXT NOT NULL)''',
         'CREATE INDEX IF NOT EXISTS idx_actions_conversation ON action_requests(conversation_id,created_at)',
     )
+    statements += ('''CREATE TABLE IF NOT EXISTS message_metadata (
+        message_id TEXT PRIMARY KEY REFERENCES message_intents(id) ON DELETE CASCADE,
+        payload TEXT NOT NULL DEFAULT '{}')''',)
     for statement in statements:
         db.execute(statement)

@@ -19,9 +19,11 @@ def compose_system(incoming, context, max_chars=35000):
 
 
 class ContextReasoner:
-    def __init__(self, context_provider, gateway):
+    def __init__(self, context_provider, gateway, max_chars=35000):
         self.context_provider, self.gateway = context_provider, gateway
+        self.max_chars = max_chars
 
     def generate(self, body, tools=None):
-        prepared = dict(body, system=compose_system(body.get('system',''),self.context_provider()))
+        prepared = dict(body, system=compose_system(body.get('system',''),self.context_provider(),
+                                                    max_chars=self.max_chars))
         return self.gateway(prepared, tools)

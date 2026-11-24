@@ -43,6 +43,8 @@ class InvocationContext:
     request_id: str = ''
     conversation_id: str = ''
     confirmed: bool = False
+    # Set by the chat entry point from the current request, never by a tool proposal.
+    user_text: str = ''
 
 
 @dataclass(frozen=True)
@@ -86,6 +88,7 @@ class MessageIntent:
     url: str = ''
     priority: int = 10
     expires_at: str | None = None
+    metadata: dict = field(default_factory=dict)
 
     def __post_init__(self):
         if not isinstance(self.key, str) or not self.key or not isinstance(self.text, str) or not self.text.strip():

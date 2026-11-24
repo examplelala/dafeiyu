@@ -32,10 +32,11 @@ def created_action(name, output):
 
 
 class ChatFlow:
-    def __init__(self, model, tools, actions, conversations, deadline_seconds=90, max_steps=4,
-                 read_only_tools=(), progress_factory=None):
+    def __init__(self, model, tools, actions, conversations, deadline_seconds=90, max_steps=8,
+                 max_calls=8, max_write_calls=4, read_only_tools=(), progress_factory=None):
         self.model, self.tools, self.actions = model, tools, actions
         self.conversations, self.deadline_seconds, self.max_steps = conversations, deadline_seconds, max_steps
+        self.max_calls, self.max_write_calls = max_calls, max_write_calls
         self.read_only_tools = frozenset(read_only_tools)
         self.progress_factory = progress_factory
 
@@ -76,7 +77,12 @@ class ChatFlow:
         latest = next((m.get('content', '') for m in reversed(messages) if m.get('role') == 'user'), '')
         self.conversations.record(context, 'user', latest if isinstance(latest, str) else json.dumps(latest, ensure_ascii=False))
         refs, failures, started, counts, seen, created = [], [], time.monotonic(), {}, {}, []
-        errors, successes = 0, 0
+        errors, successes, exhibits = 0, 0, []
+        def with_exhibits(text):
+            for item in exhibits:
+                if item['id'] not in text:
+                    text += '\n\n' + item['markdown']
+            return text
         for _ in range(self.max_steps):
             if time.monotonic() - started > self.deadline_seconds:
                 break
@@ -99,17 +105,32 @@ class ChatFlow:
                 if notes:
                     text = (text.strip() + '\n\n' if text.strip() else '') + '\n\n'.join(notes)
                     result = dict(result, content=[{'type': 'text', 'text': text}])
+                display_text = with_exhibits(text)
+                if display_text != text:
+                    result = dict(result, content=[{'type': 'text', 'text': display_text}])
+                text = display_text
                 result = dict(result, created=created,
                               _progress_state='partial' if errors and successes else 'failed' if errors else 'completed')
                 self.conversations.record(context, 'assistant', text, {'actions': refs})
                 return result
             messages.append({'role': 'assistant', 'content': result['content']})
-            replies = []
-            for call in calls[:6]:
+            replies, writes = [], 0
+            for index, call in enumerate(calls):
                 name, args = call.get('name'), call.get('input')
+                if index >= self.max_calls:
+                    replies.append({'type': 'tool_result', 'tool_use_id': call.get('id', ''),
+                                    'content': '本轮工具调用过多，未执行此操作', 'is_error': True})
+                    continue
+                if name in self.actions and name not in self.read_only_tools and writes >= self.max_write_calls:
+                    replies.append({'type': 'tool_result', 'tool_use_id': call.get('id', ''),
+                                    'content': '本轮写操作已达上限（%d 个），此操作未执行' % self.max_write_calls,
+                                    'is_error': True})
+                    continue
                 try:
                     if name not in self.actions or not isinstance(args, dict):
                         raise ValueError('不支持的业务工具或参数')
+                    if name not in self.read_only_tools:
+                        writes += 1
                     if time.monotonic() - started > self.deadline_seconds:
                         raise ValueError('本轮时间已耗尽，此操作未执行')
                     notify(name, 'running', {'input': args}, step_id=call.get('id'))
@@ -135,6 +156,10 @@ class ChatFlow:
                         errors += 1
                     else:
                         successes += 1
+                    if name in ('amap_search_map', 'create_map_view', 'create_html_view') and not output.get('error'):
+                        exhibit = output.get('artifact')
+                        if isinstance(exhibit, dict) and exhibit.get('id') and exhibit.get('markdown') and exhibit not in exhibits:
+                            exhibits.append(exhibit)
                     notify(name, 'failed' if output.get('error') else 'completed',
                            {'output': output}, step_id=call.get('id'))
                     if output.get('error') and name not in self.read_only_tools:
@@ -154,15 +179,13 @@ class ChatFlow:
                     if name not in self.read_only_tools:
                         failures.append(str(name) + '：' + str(exc))
                     replies.append({'type': 'tool_result', 'tool_use_id': call.get('id', ''), 'content': str(exc), 'is_error': True})
-            for call in calls[6:]:
-                errors += 1
-                replies.append({'type':'tool_result','tool_use_id':call.get('id',''),'content':'本轮工具调用过多，未执行此操作','is_error':True})
             messages.append({'role': 'user', 'content': replies})
         text = '本轮已达到工具调用或时间上限，已停止本轮处理。'
         if created:
             text += '已创建的任务已保存，请查看对应任务状态。'
         else:
             text += '尚未完成的内容需要重新发起。'
+        text = with_exhibits(text)
         self.conversations.record(context, 'assistant', text, {'actions': refs})
         return {'type': 'message', 'role': 'assistant', 'content': [{'type': 'text', 'text': text}],
                 'stop_reason': 'end_turn', 'created': created, '_progress_state': 'partial'}

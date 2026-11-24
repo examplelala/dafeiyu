@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 
 
 TYPES = {
+    'local_window': ('大小姐', '本地窗口', 'indigo'),
     'direct': ('小鱼', '日常聊天', 'wathet'),
     'proactive': ('碎碎念', '未加入聊天', 'turquoise'),
     'reminder': ('提醒', '独立事项', 'orange'),
@@ -106,6 +107,8 @@ def build_card(text, metadata=None):
     if metadata.get('isolated'):
         scope = '本任务' if kind in ('task', 'judge') else '独立问答'
     title = str(metadata.get('title') or '')
+    if metadata.get('urgent') is True:
+        title = '紧急 · ' + title
     heading = label + ('｜' + title[:28] if title and title != label else '')
     state, state_color = status_label(kind, metadata)
     if state_color in ('red', 'green', 'orange', 'grey'):
@@ -144,6 +147,8 @@ def build_card(text, metadata=None):
     # Model-written text still goes through markdown() and cannot create tags.
     scope_color = 'wathet' if kind == 'direct' and not metadata.get('isolated') else 'neutral'
     footer = "<text_tag color='" + scope_color + "'>" + scope + '</text_tag>'
+    if kind == 'local_window':
+        footer += '　来自大小姐 · 本地窗口；回复由小鱼处理'
     footer += '　[查看详情](' + html.escape(url, quote=False) + ')' if url else ''
     elements.append({'tag': 'markdown', 'content': footer, 'text_size': 'normal', 'element_id': 'context_note'})
     header = {'title': {'tag': 'plain_text', 'content': heading}, 'template': color,

@@ -47,3 +47,18 @@ class ConversationRepository:
             rows = db.execute('SELECT role,text FROM conversation_messages WHERE conversation_id=? ORDER BY rowid DESC LIMIT ?',
                               (conversation_id, limit)).fetchall()
         return [{'role': row['role'], 'content': row['text']} for row in reversed(rows)]
+
+    def recent(self, prefixes, limit=2000):
+        """Chronological transcript of matching conversations, across prefixes."""
+        prefixes = tuple(prefixes or ())
+        if not prefixes:
+            return []
+        clause = ' OR '.join("conversation_id LIKE ? ESCAPE '\\'" for _ in prefixes)
+        patterns = tuple(prefix.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_') + '%'
+                         for prefix in prefixes)
+        with self.store.connect() as db:
+            rows = db.execute('SELECT role,text,created_at FROM conversation_messages WHERE ' + clause
+                              + ' ORDER BY rowid DESC LIMIT ?',
+                              patterns + (int(limit),)).fetchall()
+        return [{'role': row['role'], 'text': row['text'], 'created_at': row['created_at']}
+                for row in reversed(rows)]

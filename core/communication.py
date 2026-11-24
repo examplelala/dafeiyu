@@ -1,5 +1,6 @@
 """Communication policy and per-channel delivery; no execution or platform imports."""
 import hashlib
+import json
 
 from .contracts import MessageIntent
 
@@ -17,7 +18,12 @@ class CommunicationPolicy:
     def allowed(self, delivery, stamp, quiet=False):
         if delivery.get('expires_at') and delivery['expires_at'] <= stamp:
             return 'expired'
-        if quiet and (delivery['channel'] == 'desktop' or delivery['kind'] != 'reminder'):
+        try:
+            metadata = json.loads(delivery.get('metadata') or '{}')
+        except (ValueError, TypeError):
+            metadata = {}
+        urgent = delivery.get('source') == 'local-window' and metadata.get('urgent') is True
+        if quiet and not urgent and (delivery['channel'] == 'desktop' or delivery['kind'] != 'reminder'):
             return 'quiet'
         return None
 

@@ -23,6 +23,9 @@ class SqliteMessages:
             VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)''',
             (key, intent.key, intent.kind, intent.title, intent.text, intent.source, intent.run_id,
              intent.task_id, intent.conversation_id, intent.url, intent.priority, stamp, intent.expires_at))
+        if intent.metadata:
+            db.execute('INSERT INTO message_metadata(message_id,payload) VALUES(?,?)',
+                       (key, json.dumps(intent.metadata, ensure_ascii=False)))
         # A duplicate semantic message never gains new channels or changes content.
         for channel in intent.channels:
             expires = intent.expires_at
@@ -113,8 +116,8 @@ class SqliteDeliveries:
                 db.execute("UPDATE message_deliveries SET status='unknown',error='发送进程中断，结果待核对',updated_at=? WHERE id=?", (stamp, row['id']))
                 db.execute("UPDATE delivery_attempts SET status='unknown',finished_at=?,error='发送进程中断，结果待核对' WHERE delivery_id=? AND status='sending'", (stamp, row['id']))
                 self.project_legacy(db, row, 'unknown', stamp, '发送进程中断，结果待核对')
-            sql = '''SELECT d.*,m.text,m.kind,m.title,m.source,m.url,m.created_at AS message_created_at,m.priority,m.run_id,m.task_id FROM message_deliveries d
-                JOIN message_intents m ON m.id=d.message_id WHERE d.channel=? AND d.status IN ('pending','retry') AND d.available_at<=?'''
+            sql = '''SELECT d.*,m.text,m.kind,m.title,m.source,m.url,m.created_at AS message_created_at,m.priority,m.run_id,m.task_id,COALESCE(mm.payload,'{}') AS metadata FROM message_deliveries d
+                JOIN message_intents m ON m.id=d.message_id LEFT JOIN message_metadata mm ON mm.message_id=m.id WHERE d.channel=? AND d.status IN ('pending','retry') AND d.available_at<=?'''
             args = [channel, stamp]
             if message_id:
                 sql += ' AND m.id=?'; args.append(message_id)
