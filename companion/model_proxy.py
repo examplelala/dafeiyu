@@ -28,7 +28,7 @@ def rewrite_meme_instruction(content):
           if isinstance(block,dict) and block.get('type')=='text' else block for block in content]
  return content
 
-def generate(body, tools=None, context=None, deadline_seconds=50, config=None):
+def generate(body, tools=None, context=None, deadline_seconds=50, config=None, max_chars=35000):
  if not isinstance(body,dict) or not isinstance(body.get('messages'),list):raise ValueError('模型请求缺少 messages')
  config=config if config is not None else settings();chain=[config.get('model','cn:deepseek-v4.1-flash')]
  if config.get('fallback_enabled',True):chain+=config.get('fallback_models',[])
@@ -38,7 +38,7 @@ def generate(body, tools=None, context=None, deadline_seconds=50, config=None):
  selected={k:v for k,v in body.items() if k in ('messages','temperature','stop_sequences')}
  selected['messages']=[{**m,'content':rewrite_meme_instruction(m.get('content'))}
                        for m in selected['messages'] if isinstance(m,dict)]
- selected.update(system=compose_system(incoming,system_context(include_workbench=False) if context is None else context),max_tokens=min(2048,max(128,int(body.get('max_tokens',1024)))),stream=False)
+ selected.update(system=compose_system(incoming,system_context(include_workbench=False) if context is None else context,max_chars=max_chars),max_tokens=min(2048,max(128,int(body.get('max_tokens',1024)))),stream=False)
  if tools:selected['tools']=tools
  key=(WORKBENCH/'manager.key').read_text(encoding='utf-8-sig').strip()
  last='';deadline=time.monotonic()+min(50,max(1,deadline_seconds))

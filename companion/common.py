@@ -11,7 +11,7 @@ WORKBENCH=Path(os.environ.get('FISH_WORKBENCH', str(ROOT.parent/'workbench')))
 DB=WORKBENCH/'reminder.sqlite3'
 HOME=DATA/'pet-home'
 TZ=dt.timezone(dt.timedelta(hours=8))
-DEFAULT_MEMORY={'name':'小鱼','user_name':'你','notes':'说话温柔、机灵、稍微俏皮，避免频繁打扰。重要通知先说结论和时间。'}
+DEFAULT_MEMORY={'name':'小鱼','user_name':'你','notes':''}
 PERSONA=(ROOT/'prompt.md').read_text(encoding='utf-8').strip()
 LOCK=threading.RLock()
 OPENER=urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -36,13 +36,18 @@ def secret():
    with os.fdopen(fd,'w') as f:f.write(secrets.token_urlsafe(32))
   return path.read_text().strip()
 
-def memory():return DEFAULT_MEMORY|read_json(DATA/'memory.json',{})
+def memory():
+ if __package__:
+  from .memory_store import load
+ else:
+  from memory_store import load
+ return load()
 def save_memory(value):
- if not isinstance(value,dict) or set(value)-set(DEFAULT_MEMORY):raise ValueError('仅支持名字、称呼和长期记忆')
- result=memory()|value
- for key,limit in [('name',30),('user_name',30),('notes',6000)]:
-  if not isinstance(result[key],str) or len(result[key])>limit or (key!='notes' and not result[key].strip()):raise ValueError('记忆内容格式或长度不合适')
- write_json(DATA/'memory.json',result);return result
+ if __package__:
+  from .memory_store import save_identity
+ else:
+  from memory_store import save_identity
+ return save_identity(value)
 
 def request(url, body=None, headers=None, timeout=8, method=None):
  data=json.dumps(body,ensure_ascii=False).encode() if body is not None else None

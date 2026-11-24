@@ -63,8 +63,19 @@ def prepare_pet_config():
  folder=HOME/'dsh-pet';folder.mkdir(parents=True,exist_ok=True)
  path=folder/'main-config.jsonc'
  if not path.exists():
-  write_json(path,{'whisperPrompt':PERSONA,'chatMemoryRounds':12,'notificationsEnabled':False,
+  write_json(path,{'whisperPrompt':PERSONA,'chatMemoryRounds':1,'notificationsEnabled':False,
     'pets':[{'id':'main','name':memory()['name'],'size':320,'balanceEnabled':False,'whisperEnabled':False,'workStatusEnabled':True,'fixedEnabled':False,'display':'desktop','position':{'corner':'bottom-right','marginX':28,'marginY':35}}]})
+ else:
+  # The workbench injects the full transcript; the pet's own slice only needs
+  # to stay small enough for its 32 KB input check. A hand-edited .jsonc may
+  # carry comments, so a parse failure leaves the file alone instead of
+  # blocking every later launch.
+  try:config=read_json(path,{})
+  except (ValueError,OSError):return
+  if isinstance(config,dict) and config.get('chatMemoryRounds')!=1:
+   config['chatMemoryRounds']=1
+   try:write_json(path,config)
+   except OSError:pass
 
 def harden_pet_settings():
  # A copied/moved tree inherits permissive ACLs; dsh-pet refuses to read its AI
@@ -81,15 +92,35 @@ def harden_pet_settings():
  except Exception:
   pass
 
+def apply_pet_patch():
+ # The launcher runs as a script from inside companion/, so the parent package
+ # is not importable. Load the patch by path; a missing anchor must never block
+ # the pet from starting, but a failed import must not pass silently either.
+ import importlib.util
+ path=Path(__file__).resolve().parent/'tools/patch_dsh_pet.py'
+ if not path.is_file():raise FileNotFoundError(str(path))
+ spec=importlib.util.spec_from_file_location('_fish_patch_dsh_pet',path)
+ module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
+ return module.apply()
+
 def ensure_pet():
  harden_pet_settings()
+ try:
+  result=apply_pet_patch()
+  if isinstance(result,dict) and not result.get('ok'):
+   raise RuntimeError('补丁未应用：%s'%(result.get('reason') or 'unknown'))
+ except Exception as exc:
+  try:
+   with open(DATA/'launcher.log','a',encoding='utf-8') as log:
+    log.write('%s 桌宠超时补丁未应用：%s\n'%(stamp(),exc))
+  except OSError:pass
+ prepare_pet_config()
  pet=PetClient()
  try:pet.health();return pet,False
  except Exception:pass
  if not NODE.exists() or not ELECTRON.exists():raise RuntimeError('小鱼桌面运行环境缺失，请重新安装小鱼组件')
  entry=RUNTIME/'node_modules/dsh-pet/lib/standalone.js'
  if not entry.exists():raise RuntimeError('原版桌宠包缺失')
- prepare_pet_config()
  env=os.environ.copy();env.update(DSH_HOME=str(HOME),DSH_PET_ELECTRON_PATH=str(ELECTRON),PYTHONIOENCODING='utf-8')
  env.pop('ELECTRON_RUN_AS_NODE',None)
  spawn([NODE,entry,'--port','8767'],ROOT,'pet.log',env)
@@ -110,16 +141,24 @@ def start():
  pet,fresh=ensure_pet()
  # Start the adapter only after the pet has written its private runtime manifest.
  ensure_adapter()
- desired={'protocol':'anthropic','baseUrl':'http://127.0.0.1:8765/fish-model','model':workbench['settings']['model'],'apiKey':secret(),'enabled':True,'automaticWhispers':False,'maxTokens':1024,'timeoutMs':60000}
+ desired={'protocol':'anthropic','baseUrl':'http://127.0.0.1:8765/fish-model','model':workbench['settings']['model'],'apiKey':secret(),'enabled':True,'automaticWhispers':False,'maxTokens':1024,'timeoutMs':150000}
  current=read_json(HOME/'dsh-pet/standalone-ai.json',{})
- if any(current.get(k)!=v for k,v in desired.items()):pet.call('/standalone-ai/settings',desired)
+ timeout_applied=True
+ if any(current.get(k)!=v for k,v in desired.items()):
+  try:pet.call('/standalone-ai/settings',desired)
+  except Exception:
+   # An already-running pet still enforces its old 60 s schema cap.
+   # Keep the rest of the settings valid and ask for a full restart instead.
+   timeout_applied=False
+   try:pet.call('/standalone-ai/settings',desired|{'timeoutMs':60000})
+   except Exception:pass
  if fresh:pet.call('/dsh-pet-7340/menu/item',{'owner':'工作台','labels':['打开工作台','和小鱼聊聊','查看最近结果','安静一小时'],'target':'desktop'})
  config=pet.call('/dsh-pet-7340/config')
  display=next((p.get('display') for p in config['main']['pets'] if p['id']=='main'),None)
  if display not in ('desktop','both'):pet.call('/dsh-pet-7340/pet-display',{'id':'main','display':'desktop'})
  if fresh:
   pet.say('我来啦～工作台准备好了。右键可以聊天或打开工作台。' if gateway else '我来啦～工作台准备好了，模型连接还需要检查一下。',12000)
- report={'ok':True,'pet':pet.health(),'gateway_ready':gateway,'gateway_error':gateway_error,'workbench':'http://127.0.0.1:8765','chat':'http://127.0.0.1:8765/fish','started_at':stamp(),'original_package':'dsh-pet@0.3.8'}
+ report={'ok':True,'pet':pet.health(),'gateway_ready':gateway,'gateway_error':gateway_error,'timeout_applied':timeout_applied,'workbench':'http://127.0.0.1:8765','chat':'http://127.0.0.1:8765/fish','started_at':stamp(),'original_package':'dsh-pet@0.3.8'}
  write_json(DATA/'launch-result.json',report)
  return report
 
