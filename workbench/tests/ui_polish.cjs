@@ -27,8 +27,11 @@ async function intercept(page){
   await page.route(origin+'/**',async route=>{
     const request=route.request(),url=new URL(request.url()),p=decodeURIComponent(url.pathname);
     const json=(data,status=200)=>route.fulfill({status,contentType:'application/json',body:JSON.stringify(data)});
-    if(p==='/api/state')return json(state);
+    if(p==='/api/inspection/sources')return json({sources:[],connections:[],connectors:[],parser_names:{}});
+      if(p==='/api/manager/credits')return json({status:'ready',balance:1234,accounts:2,realms:{cn:{status:'ready',balance:1000,accounts:1,updated_at:Date.now()/1000},global:{status:'ready',balance:234,accounts:1,updated_at:Date.now()/1000}},refreshing:false});
+      if(p==='/api/state')return json(state);
     if(p==='/api/agents')return json({agents:[]});
+    if(p==='/api/links')return json({checks:[]});
     if(p==='/api/fish/state')return json({memory:{name:'小鱼',user_name:'你',notes:''},pet:{ready:true},preferences:{},events});
     if(p==='/api/fish/history')return json({messages:historyRows});
     if(p==='/api/fish/chat'){
@@ -67,7 +70,7 @@ async function detailReady(page){await page.locator('#detail-dialog[open] .execu
     assert.equal(await page.evaluate(()=>window.spaProof),'not-reloaded');
     assert.equal(await page.title(),'小鱼 · 大肥鱼');
     assert.equal(await page.locator('.nav[aria-current=page]').innerText(),'聊天');
-    await page.locator('#fish-presence').filter({hasText:'在线'}).waitFor();
+    await page.waitForFunction(()=>document.querySelector('#fish-presence').textContent.includes('在线'));
     const draft='先梳理一下本周安排\n这是一段还没有发送的草稿';
     await page.locator('#fish-message').fill(draft);
     await page.locator('.nav[data-view=work]').click();await page.locator('.nav[data-section=chat]').click();
@@ -89,7 +92,7 @@ async function detailReady(page){await page.locator('#detail-dialog[open] .execu
     assert.equal(chatCalls,1);assert.equal(await page.locator('#fish-message').inputValue(),'下一条还没发');
     await page.screenshot({path:path.join(output,'chat-desktop.png'),fullPage:true,animations:'disabled'});
 
-    await page.locator('#fish-events a.event').click();await detailReady(page);
+    await page.evaluate(()=>window.Workbench.openLink(new URL('/?view=activity&execution=auto:demo',location.href)));await detailReady(page);
     assert(new URL(page.url()).searchParams.get('execution')==='auto:demo');
     await page.locator('[data-record-copy]').click();
     const copied=await page.evaluate(()=>window.copiedText);

@@ -9,6 +9,8 @@ const state={settings:{enabled:true,model:'demo',fallback_enabled:false,fallback
   auto:{tasks:[task],turns:[]},task_view:{definitions:[],executions:[],execution_count:0},
   model_policy:{options:[{id:'demo',label:'演示模型'}],cooldowns:[]},task_schedules:[{id:'nightly-scan',daily_times:'["09:00","14:00","20:00"]'}],
   tunnel:{status:'disabled'},database:'演示数据'};
+state.inspection={enabled:true,times:['09:00','14:00','20:00'],runs:[],sources:[],issues:[],
+  config:{lookback_hours:72,mail_lookback_days:7,horizon_hours:72,max_per_run:5}};
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 (async()=>{
   const browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH});
@@ -18,8 +20,11 @@ const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
     await page.route(origin+'/**',async route=>{
       const url=new URL(route.request().url()),p=url.pathname;
       const json=value=>route.fulfill({contentType:'application/json',body:JSON.stringify(value)});
+      if(p==='/api/inspection/sources')return json({sources:[],connections:[],connectors:[],parser_names:{}});
+      if(p==='/api/manager/credits')return json({status:'ready',balance:1234,accounts:2,realms:{cn:{status:'ready',balance:1000,accounts:1,updated_at:Date.now()/1000},global:{status:'ready',balance:234,accounts:1,updated_at:Date.now()/1000}},refreshing:false});
       if(p==='/api/state'){views.push(url.searchParams.get('view'));await sleep(stateDelay);return json(state);}
       if(p==='/api/agents')return json({agents:[]});
+      if(p==='/api/links')return json({checks:[]});
       if(p==='/api/fish/state'){starts.state=Date.now();await sleep(800);return json({memory:{name:'小鱼',user_name:'你'},events:[],preferences:{},pet:{ready:true}});}
       if(p==='/api/fish/history'){starts.history=Date.now();return json({messages:[{role:'user',content:'历史可以独立显示'}]});}
       if(p==='/api/auto/demo'){detailCalls++;return json({task,turns:[{id:'turn',round:1,status:'completed',started_at:'2026-11-07T10:00:00+08:00',result:'只有点开详情才下载的完整产物',model_attempts:[]}]});}
@@ -38,8 +43,8 @@ const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
     await page.waitForFunction(()=>document.querySelector('#connection').textContent==='已连接');
     const initial=views.length;await sleep(5300);
     assert.equal(views.length,initial,'fish view must not poll unrelated workbench state');
-    await page.locator('#nav-tools summary').click();await page.locator('.nav[data-view=settings]').click();
-    await page.waitForFunction(()=>document.querySelector('#check-times').value==='09:00, 14:00, 20:00');
+    await page.locator('.nav[data-section=items]').click();await page.locator('.section-link[data-view=inspection]').click();
+    await page.waitForFunction(()=>document.querySelector('#scan-config-form [name=times]')?.value==='09:00, 14:00, 20:00');
     await page.locator('.nav[data-section=tasks]').click();await page.locator('.section-link[data-view=auto]').click();
     await page.locator('#auto-body [data-auto-detail]').first().waitFor();
     assert.equal(detailCalls,0);
@@ -51,7 +56,8 @@ const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
     await page.locator('.section-link[data-view=work]').click();
     await workRequest;
     const itemsResponse=page.waitForResponse(response=>new URL(response.url()).searchParams.get('view')==='items');
-    await page.locator('.nav[data-view=items]').click();
+    await page.locator('.nav[data-section=items]').click();
+    await page.locator('.section-link[data-view=items]').click();
     await itemsResponse;
     await page.locator('#items .record-title').filter({hasText:'演示事项'}).waitFor();
     assert(views.includes('work')&&views.at(-1)==='items');

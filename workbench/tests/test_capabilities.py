@@ -63,6 +63,46 @@ class ScheduleTests(unittest.TestCase):
         self.assertEqual(task["action"], "notify")
         self.assertEqual(task["status"], "pending")
 
+    def test_daily_schedule_materializes_notifying_tasks_and_updates_times(self):
+        import datetime as dt
+        from reminder_core.settings import parse_time
+        plan = capabilities.execute("schedule.create", {
+            "title": "喝水", "text": "起来走两步，喝口水", "times": ["08:30"]}, self.ctx)
+        self.assertTrue(plan["id"].startswith("daily-"))
+        row = self.repo.rows("task_schedules")[0]
+        self.assertEqual(row["action"], "notify")
+        self.repo.materialize_schedules(parse_time(row["next_at"]) + dt.timedelta(minutes=1))
+        task = self.repo.rows("work_tasks")[0]
+        self.assertEqual(task["action"], "notify")
+        self.assertTrue(task["notify"])
+        self.assertIn("喝口水", task["params"]["text"])
+        updated = capabilities.execute("schedule.update", {
+            "id": plan["id"], "times": ["09:15", "21:00"]}, self.ctx)
+        self.assertEqual(updated["times"], ["09:15", "21:00"])
+        capabilities.execute("schedule.delete", {"id": plan["id"]}, self.ctx)
+        self.assertEqual(self.repo.rows("task_schedules"), [])
+        self.assertEqual(self.repo.rows("work_tasks"), [])
+
+    def test_update_times_refuses_a_missing_plan(self):
+        with self.assertRaises(ValueError):
+            capabilities.execute("schedule.update", {"id": "daily-missing", "times": ["08:00"]}, self.ctx)
+
+    def test_item_update_forwards_postpone_fields(self):
+        import datetime as dt
+        from reminder_core.settings import TZ
+        self.store.upsert_item({"item_id": "job:one", "title": "确认面试安排",
+                                "why_now": "需要确认", "source": "用户对话",
+                                "deadline": None, "notify_at": None})
+        result = capabilities.execute("item.update", {
+            "item_id": "job:one", "action": "postpone",
+            "notify_at": "2099-01-01T10:00:00+08:00",
+            "evidence": "用户说改到明年一月", "request_key": "postpone:1",
+            "observed_at": dt.datetime.now(TZ).isoformat(timespec="seconds")}, self.ctx)
+        self.assertTrue(result["recorded"])
+        item = self.store.list_rows("items")[0]
+        self.assertEqual(item["status"], "deferred")
+        self.assertEqual(item["not_before"], "2099-01-01T10:00:00+08:00")
+
 
 
 

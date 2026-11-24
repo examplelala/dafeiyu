@@ -159,9 +159,16 @@ class TestExecutionRecords(unittest.TestCase):
             for event in tools(path, error):
                 parser.consume(event)
         self.assertEqual(self.records.detail('auto:' + turn)['artifacts'], [])
+
+    def test_symlink_outside_the_task_directory_is_not_an_artifact(self):
         outside = self.base.parent / 'outside-execution.txt'
         link = self.base / 'link.txt'
-        link.symlink_to(outside)
+        try:
+            link.symlink_to(outside)
+        except OSError as exc:
+            if getattr(exc, 'winerror', None) == 1314:
+                self.skipTest('Windows account cannot create symlinks')
+            raise
         self.assertIsNone(self.records._artifact_path(str(self.base), str(link)))
 
     def test_legacy_jsonl_is_read_without_writing_or_fabricating_timestamps(self):

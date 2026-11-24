@@ -14,8 +14,11 @@ async function intercept(page){
   const request=route.request(),url=new URL(request.url()),p=url.pathname;
   assert.equal(url.origin,origin);assert.equal(request.method(),'GET');
   const json=data=>route.fulfill({contentType:'application/json',body:JSON.stringify(data)});
-  if(p==='/api/state')return json(state);
+  if(p==='/api/inspection/sources')return json({sources:[],connections:[],connectors:[],parser_names:{}});
+      if(p==='/api/manager/credits')return json({status:'ready',balance:1234,accounts:2,realms:{cn:{status:'ready',balance:1000,accounts:1,updated_at:Date.now()/1000},global:{status:'ready',balance:234,accounts:1,updated_at:Date.now()/1000}},refreshing:false});
+      if(p==='/api/state')return json(state);
   if(p==='/api/agents')return json({agents});
+  if(p==='/api/links')return json({checks:[]});
   if(p==='/api/fish/state')return json({memory:{name:'小鱼'},events:[],preferences:{},pet:{ready:true}});
   if(p==='/api/fish/history')return json({messages:[]});
   if(p==='/api/timeline')return json({events:[],total:0});
@@ -23,6 +26,7 @@ async function intercept(page){
   if(p.startsWith('/api/history/'))return json({module:p.split('/')[3],sessions:[],total:0,sources:[],actors:[],projects:[],indexing:false});
   if(/^\/api\/agents\/[^/]+\/state$/.test(p))return json({available:true,sessions:[],active:''});
   if(/^\/api\/agents\/[^/]+\/messages$/.test(p))return json({messages:[{id:'fixture',sender:'bot',type:'text',text:'聊天已接通。'}]});
+  if(/^\/api\/agents\/[^/]+\/events$/.test(p))return route.fulfill({contentType:'text/event-stream',body:'retry: 60000\nevent: reset\nid: 0\ndata: {"messages":[]}\n\n'});
   if(p.startsWith('/api/'))throw Error('Unexpected API '+p);
   const file=path.join(staticRoot,p==='/'||p==='/fish'?'index.html':p.slice(1));
   if(!fs.existsSync(file))return route.fulfill({status:404,body:''});
@@ -46,7 +50,7 @@ async function primary(page,section){
  try{
   const page=await browser.newPage({viewport:{width:1440,height:1000}});await intercept(page);await page.goto(origin+'/fish');
   await page.locator('[data-agent-nav]').first().waitFor();
-  assert.deepEqual(await page.locator('.sidebar-primary>.nav').allTextContents(),['聊天','事项','任务','记录','总览']);
+  assert.deepEqual(await page.locator('.sidebar-primary>.nav').allTextContents(),['总览','聊天','鱼缸','事项','任务','记录','文件']);
   assert.equal(await page.locator('#navigation [data-agent-nav]').count(),0);
   await current(page,'fish','chat');await page.locator('#fish-message').fill('小鱼草稿');
   await page.locator('.section-link[data-view=bailong]').click();await current(page,'bailong','chat');
@@ -64,6 +68,8 @@ async function primary(page,section){
   await primary(page,'records');await current(page,'codex','records');
   await page.locator('#history-source').selectOption('claude');await current(page,'claude','records');
   await page.locator('.section-link[data-view=activity]').click();await current(page,'activity','records');
+  await page.locator('.section-link[data-view=runs]').click();await current(page,'runs','records');
+  await page.reload();await current(page,'runs','records');
   await page.locator('[data-history-nav]').click();await current(page,'claude','records');
   await primary(page,'items');await current(page,'timeline','items');
   await page.locator('.section-link[data-view=inspection]').click();await current(page,'inspection','items');
@@ -92,6 +98,6 @@ async function primary(page,section){
   const composer=await mobile.locator('#daxiaojie .chat-composer').boundingBox();assert(composer.y+composer.height<=844);
   await mobile.screenshot({path:path.join(output,'mobile.png'),fullPage:true});
   await mobile.setViewportSize({width:320,height:640});assert(await mobile.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
-  assert.deepEqual(errors,[]);console.log(JSON.stringify({fivePrimaryEntries:true,localPageSwitches:true,rememberedSections:true,draftsPreserved:true,historySource:true,deepLinks:true,backForward:true,mobileNavigation:true,toolsAndSettings:true,pageErrors:errors,realRequests:0}));
+  assert.deepEqual(errors,[]);console.log(JSON.stringify({sevenPrimaryEntries:true,localPageSwitches:true,rememberedSections:true,draftsPreserved:true,historySource:true,deepLinks:true,backForward:true,mobileNavigation:true,toolsAndSettings:true,pageErrors:errors,realRequests:0}));
  }finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

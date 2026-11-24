@@ -52,7 +52,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright-core');
   await page.locator('#nav-tools summary').click();
   const managerLink=await page.locator('a[href="https://wbm.'+domain+'/"]').count()>0;
   assert(managerLink);
-  assert(await page.locator('a[href="https://wbm.'+domain+'/"]').isVisible());
+  assert(await page.locator('#nav-tools a[href="https://wbm.'+domain+'/"]').isVisible());
   const manager=await browser.newPage();
   const managerResponse=await manager.goto('https://wbm.'+domain+'/',{waitUntil:'domcontentloaded',timeout:30000});
   assert.equal(managerResponse.status(),200);

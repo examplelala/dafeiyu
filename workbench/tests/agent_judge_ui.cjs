@@ -17,7 +17,8 @@ const state={settings:{enabled:true,model:'executor-model',fallback_enabled:fals
   await page.route(origin+'/**',async route=>{
    const req=route.request(),url=new URL(req.url()),p=url.pathname;
    const json=data=>route.fulfill({contentType:'application/json',body:JSON.stringify(data)});
-   if(p==='/api/state')return json(state);
+   if(p==='/api/manager/credits')return json({status:'ready',balance:1234,accounts:2,realms:{cn:{status:'ready',balance:1000,accounts:1,updated_at:Date.now()/1000},global:{status:'ready',balance:234,accounts:1,updated_at:Date.now()/1000}},refreshing:false});
+      if(p==='/api/state')return json(state);
    if(p==='/api/fish/state')return json({memory:{name:'小鱼'},events:[],preferences:{},pet:{ready:true}});
    if(p==='/api/auto/demo')return json({task,turns:[],reviews,questions:[question]});
    if(req.method()==='POST'){

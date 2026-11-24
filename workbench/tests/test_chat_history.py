@@ -266,28 +266,32 @@ class HistoryTests(unittest.TestCase):
         self.assertTrue(any(r['text']=='请核对面试安排' for r in data['messages']))
 
     def test_scheduled_collection_refreshes_and_reuses_shared_modules(self):
-        from reminder_core import sources
+        from store import Store
+        from reminder_core.inputs.service import InputService
         rows=codex(text='刚刚弄好了，别再安排')
-        write_log(self.native,rows)  # Not indexed yet.
-        until=dt.datetime.fromisoformat(T).timestamp()
+        write_log(self.native,rows)
         originals={p:p.read_bytes() for p in [self.native,self.claude,self.fish]}
-        with patch.object(sources,'HistoryService',return_value=self.service),patch.object(sources,'command',return_value='飞书材料') as command,patch.object(sources.time,'time',return_value=until):
-            metadata,text=sources.collect({'lookback_hours':48,'horizon_hours':72})
-        self.assertEqual(command.call_count,3)
-        self.assertIn('刚刚弄好了，别再安排',text)
-        for module in ('codex','claude'):
-            self.assertEqual(metadata[module]['adapter'],'unified-history')
-            self.assertEqual(metadata[module]['window_end'],T)
-            self.assertIn('omitted_messages',metadata[module])
+        inputs=InputService(Store(self.base/'inputs.sqlite3'))
+        for parser,path in [('codex',self.codex_root),('claude',self.claude_root)]:
+            source=inputs.save_source({'spec':{'name':parser,'connector':'local.files','parser':parser,
+                'selection':{'mode':'window','lookback_hours':48},'purpose':'evidence'},'binding':{'path':str(path)}})
+            records,receipt=inputs.coordinator.read(source,cutoff=dt.datetime.fromisoformat(T))
+            self.assertTrue(receipt['ok'],receipt)
+            self.assertEqual(receipt['cache'],'message-index')
+            self.assertTrue(records)
+            if parser=='codex': self.assertTrue(any('刚刚弄好了' in r['text'] for r in records))
         for path,content in originals.items():self.assertEqual(path.read_bytes(),content)
 
     def test_scheduled_history_failure_is_not_reported_as_empty(self):
-        from reminder_core import sources
-        with patch.object(sources,'HistoryService',side_effect=OSError('无法访问缓存')),patch.object(sources,'command',return_value='飞书材料'):
-            metadata,text=sources.collect({'lookback_hours':48,'horizon_hours':72})
-        self.assertTrue(metadata['tasks']['ok'])
-        for module in ('codex','claude'):self.assertFalse(metadata[module]['ok'])
-        self.assertIn('不等于没有事项',text)
+        from store import Store
+        from reminder_core.inputs.service import InputService
+        inputs=InputService(Store(self.base/'inputs.sqlite3'))
+        source=inputs.save_source({'spec':{'name':'missing','connector':'local.files','parser':'codex',
+            'selection':{'mode':'window','lookback_hours':48}},'binding':{'path':str(self.base/'missing')}})
+        records,receipt=inputs.coordinator.read(source)
+        self.assertFalse(receipt['ok'])
+        self.assertEqual(records,[])
+        self.assertEqual(receipt['error_code'],'SOURCE_UNAVAILABLE')
 
 
 class HistoryHTTPTests(unittest.TestCase):

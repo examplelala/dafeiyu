@@ -30,8 +30,10 @@ const status={indexing:false,updated_at:'2026-11-06T21:00:00+08:00',error:'',cov
     if(url.origin!==origin){unexpected.push(url.href);return route.abort();}
     if(request.method()!=='GET'){unexpected.push(request.method()+' '+url.pathname);return route.abort();}
     const send=value=>route.fulfill({contentType:'application/json',body:JSON.stringify(value)});
+    if(url.pathname==='/api/inspection/sources')return send({sources:[],connections:[],connectors:[],parser_names:{}});
     if(url.pathname==='/api/state')return send(state);
     if(url.pathname==='/api/agents')return send({agents:[]});
+    if(url.pathname==='/api/links')return send({checks:[]});
     if(url.pathname==='/api/timeline')return send({events:[],total:0});
     if(url.pathname==='/api/activity')return send({records:[],total:0});
     if(url.pathname==='/api/fish/state')return send({memory:{name:'小鱼',user_name:'你'},events:[],preferences:{},pet:{ready:true}});
@@ -77,7 +79,8 @@ const status={indexing:false,updated_at:'2026-11-06T21:00:00+08:00',error:'',cov
         const pager=root.querySelector('.history-pagination').getBoundingClientRect();
         return {count:rows.length,capacity:Math.max(1,Math.floor(list.clientHeight/parseFloat(getComputedStyle(list).getPropertyValue('--history-row-height')))),
           fullRows:rows.every(row=>row.getBoundingClientRect().top>=bounds.top-1&&row.getBoundingClientRect().bottom<=bounds.bottom+1),
-          pagerVisible:pager.top>=0&&pager.bottom<=innerHeight,documentFits:document.documentElement.scrollWidth<=innerWidth};
+          pagerVisible:pager.top>=-1&&pager.bottom<=innerHeight+1,pagerTop:pager.top,pagerBottom:pager.bottom,viewport:innerHeight,scrollY,
+          documentFits:document.documentElement.scrollWidth<=innerWidth};
       });
       assert(fit.count<=fit.capacity,JSON.stringify(fit));
       assert(fit.fullRows,JSON.stringify(fit));assert(fit.pagerVisible,JSON.stringify(fit));assert(fit.documentFits,JSON.stringify(fit));

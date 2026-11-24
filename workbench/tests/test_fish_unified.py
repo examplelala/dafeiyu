@@ -135,6 +135,14 @@ class UnifiedFishTests(unittest.TestCase):
             self.assertEqual(self.fish.model_reply({})[0], 400)
         self.assertFalse(self.fish.model_lock.locked())
 
+    def test_memory_textarea_appends_an_entry_and_skips_duplicates(self):
+        body = {'name': '小鱼', 'user_name': '你', 'entry_text': '重要通知先说结论和时间。'}
+        saved = self.fish.operation('memory', body)
+        self.assertEqual(saved['added'], 1)
+        self.assertIn('重要通知先说结论和时间。',
+                      [entry['text'] for entry in common.memory()['entries']])
+        self.assertEqual(self.fish.operation('memory', body)['added'], 0)
+
     def test_memory_survives_service_recreation_and_hide_does_not_stop_it(self):
         self.fish.operation('memory', {'name': '小鱼', 'notes': '请简洁一些。'})
         another = service.FishService()

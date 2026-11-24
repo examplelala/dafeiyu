@@ -241,6 +241,25 @@ class ChatFlowTests(unittest.TestCase):
         self.assertNotIn('照常执行', text)
         self.assertNotIn('已创建的任务', text)
 
+    def test_write_quota_stops_further_mutations_in_one_step(self):
+        from unittest.mock import Mock
+        action = Mock(return_value={'id': 'task', 'action': 'notify', 'status': 'pending'})
+        calls = [{'type': 'tool_use', 'id': 'c%d' % index, 'name': 'create_reminder', 'input': {'n': index}}
+                 for index in range(6)]
+        result = self.run_flow([{'content': calls}, {'content': [{'type': 'text', 'text': '好的'}]}],
+                               {'create_reminder': action}, read_only_tools=('search_web',))
+        self.assertEqual(action.call_count, 4)
+        self.assertEqual(result['content'][0]['text'], '好的')
+
+    def test_read_calls_use_the_larger_per_step_limit(self):
+        from unittest.mock import Mock
+        action = Mock(return_value={'results': []})
+        calls = [{'type': 'tool_use', 'id': 'r%d' % index, 'name': 'search_web', 'input': {'n': index}}
+                 for index in range(10)]
+        self.run_flow([{'content': calls}, {'content': [{'type': 'text', 'text': '查完了'}]}],
+                      {'search_web': action}, read_only_tools=('search_web',))
+        self.assertEqual(action.call_count, 8)
+
     def test_exhausted_budget_prevents_the_next_operation_and_resets_context(self):
         from core.application.chat import remaining_tool_seconds
         from unittest.mock import Mock

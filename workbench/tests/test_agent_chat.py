@@ -1,10 +1,12 @@
 """Web agent chat: card normalization, session listing, message fetching and sending."""
 import json
+import shlex
 import subprocess
 import sys
 import tempfile
 import http.client
 import threading
+from concurrent.futures import ThreadPoolExecutor
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -19,6 +21,20 @@ def completed(payload, code=0):
     return subprocess.CompletedProcess([], code, json.dumps(payload), "")
 
 
+def lark_args(argv):
+    if argv[0].lower().endswith('wsl.exe'):
+        command = shlex.split(argv[-1])
+        return command[command.index('exec') + 1:]
+    return argv
+
+
+def upload_cwd(argv, kwargs, home):
+    if 'cwd' in kwargs:
+        return Path(kwargs['cwd'])
+    command = shlex.split(argv[-1])
+    return Path(home) / command[command.index('cd') + 1].rsplit('/', 1)[-1]
+
+
 class Recorder:
     def __init__(self, payload, code=0):
         self.payload = payload
@@ -26,7 +42,7 @@ class Recorder:
         self.calls = []
 
     def __call__(self, argv, **kwargs):
-        self.calls.append(argv)
+        self.calls.append(lark_args(argv))
         return completed(self.payload, self.code)
 
 
@@ -78,6 +94,27 @@ def schema1_permission_card():
 
 
 class CardNormalizerTests(unittest.TestCase):
+    def test_raw_card_link_preserves_chart_reference(self):
+        url = 'https://work.example.test/artifacts/' + 'a' * 32
+        raw = {'body': {'tag': 'body', 'property': {'elements': [
+            {'tag': 'markdown', 'property': {'elements': [
+                {'tag': 'plain_text', 'property': {'content': '投递情况'}},
+                {'tag': 'br'},
+                {'tag': 'link', 'property': {'content': '投递状态分布', 'url': {'url': url}}},
+                {'tag': 'br'},
+                {'tag': 'plain_text', 'property': {'content': '继续分析'}}]}}]}}}
+        card = agent_cards.normalize_card({'json_card': json.dumps(raw), 'card_schema': 2})
+        self.assertEqual(card['markdown'], '投递情况\n[投递状态分布](<' + url + '>)\n继续分析')
+
+    def test_card_link_escapes_markdown_and_rejects_unsafe_urls(self):
+        text = agent_cards._inline([
+            {'tag': 'link', 'property': {'content': '结果[一]<b>', 'url': 'https://example.test/a(b)?q=a b'}},
+            {'tag': 'link', 'property': {'content': '危险链接', 'url': {'url': 'javascript:alert(1)'}}},
+            {'tag': 'link', 'property': {'content': '无地址'}}])
+        self.assertIn('[结果\\[一\\]&lt;b&gt;](<https://example.test/a(b)?q=a%20b>)', text)
+        self.assertIn('危险链接无地址', text)
+        self.assertNotIn('javascript:', text)
+
     def test_schema2_card_becomes_markdown(self):
         card = agent_cards.normalize_card(schema2_card())
         self.assertEqual(card['title'], 'CC · 已完成')
@@ -113,6 +150,15 @@ class CardNormalizerTests(unittest.TestCase):
         self.assertEqual(row['sender'], 'bot')
         other = agent_cards.normalize_message(dict(text_item, msg_type='image'))
         self.assertEqual(other['type'], 'unsupported')
+        photo = agent_cards.normalize_message(dict(text_item, msg_type='image',
+                                                   body={'content': json.dumps({'image_key': 'img_v3_abc'})}))
+        self.assertEqual((photo['type'], photo['images']), ('text', ['img_v3_abc']))
+        post = {'zh_cn': {'title': '', 'content': [[{'tag': 'text', 'text': '看这张'}],
+                                                    [{'tag': 'img', 'image_key': 'img_v3_def'}]]}}
+        captioned = agent_cards.normalize_message(dict(text_item, msg_type='post',
+                                                       body={'content': json.dumps(post)}))
+        self.assertEqual((captioned['type'], captioned['text'], captioned['images']),
+                         ('text', '看这张', ['img_v3_def']))
         self.assertIsNone(agent_cards.normalize_card('not json'))
         self.assertIsNone(agent_cards.normalize_card('[1, 2]'))
 
@@ -171,6 +217,55 @@ class AgentChatTests(unittest.TestCase):
         self.assertEqual(argv[argv.index('--as') + 1], 'user')
         self.assertNotIn('bailong', agent_chat._cache)  # cache invalidated so the poll sees it
 
+    def test_send_images_uploads_then_posts(self):
+        png = b'\x89PNG\r\n\x1a\n' + b'0' * 20
+        calls = []
+
+        def run(argv, **kwargs):
+            folder = upload_cwd(argv, kwargs, home) if '--file' in lark_args(argv) else None
+            argv = lark_args(argv)
+            calls.append((argv, kwargs))
+            if 'images' in argv:
+                self.assertTrue((folder / argv[argv.index('--file') + 1]).is_file())
+                return completed({'ok': True, 'data': {'image_key': 'img_v3_%d' % len(calls)}})
+            return completed({'ok': True, 'data': {'message_id': 'om_p1'}})
+
+        with tempfile.TemporaryDirectory() as home, mock.patch.object(agent_chat, '_uploads', return_value=Path(home)):
+            result = agent_chat.send('daxiaojie', '看看这个', run=run, images=[png, png])
+            self.assertEqual(list(Path(home).iterdir()), [])  # temporary uploads removed
+        self.assertEqual(len(calls), 3)
+        argv = calls[2][0]
+        content = json.loads(argv[argv.index('--content') + 1])
+        self.assertEqual(argv[argv.index('--msg-type') + 1], 'post')
+        self.assertEqual(content['zh_cn']['content'], [[{'tag': 'text', 'text': '看看这个'}],
+            [{'tag': 'img', 'image_key': 'img_v3_1'}], [{'tag': 'img', 'image_key': 'img_v3_2'}]])
+        self.assertEqual(result['message']['images'], ['img_v3_1', 'img_v3_2'])
+        self.assertEqual(result['message']['text'], '看看这个')
+
+    def test_send_rejects_bad_images(self):
+        with self.assertRaises(ValueError):
+            agent_chat.send('bailong', '', images=[b'not an image'])
+        with self.assertRaises(ValueError):
+            agent_chat.send('bailong', 'x', images=[b'\xff\xd8\xff'] * 5)
+        with self.assertRaises(ValueError):
+            agent_chat.send('bailong', '', images=[])
+
+    def test_image_download_is_cached(self):
+        png = b'\x89PNG\r\n\x1a\n' + b'1' * 20
+        calls = []
+
+        def run(argv, **kwargs):
+            calls.append(argv)
+            (upload_cwd(argv, kwargs, home) / 'image.png').write_bytes(png)
+            return completed({'ok': True, 'data': {}})
+
+        with tempfile.TemporaryDirectory() as home, mock.patch.object(agent_chat, '_uploads', return_value=Path(home)):
+            self.assertEqual(agent_chat.image('bailong', 'om_abcd', 'img_v3_x1', run=run), (png, 'image/png'))
+            self.assertEqual(agent_chat.image('bailong', 'om_abcd', 'img_v3_x1', run=run), (png, 'image/png'))
+            with self.assertRaises(ValueError):
+                agent_chat.image('bailong', 'om_abcd', '../etc', run=run)
+        self.assertEqual(len(calls), 1)
+
     def test_send_rejects_bad_text(self):
         with self.assertRaises(ValueError):
             agent_chat.send('bailong', '   ')
@@ -215,11 +310,95 @@ class AgentChatTests(unittest.TestCase):
         self.assertEqual(result['sessions'], [])
 
 
+class TextInboxTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.config = Path(temporary.name) / 'chat.json'
+        patch = mock.patch.object(agent_chat, 'INBOX_CONFIG', self.config)
+        patch.start()
+        self.addCleanup(patch.stop)
+        agent_chat._cache.clear()
+
+    def configure(self):
+        self.config.write_text(json.dumps({'chat_id': 'oc_textbox', 'app_id': 'cli_textbox',
+                                          'secret': 'must-never-be-returned'}))
+
+    def test_only_configured_inbox_is_advertised(self):
+        self.assertNotIn('inbox', {row['id'] for row in agent_chat.list_agents()})
+        self.configure()
+        info = agent_chat.list_agents()[-1]
+        self.assertEqual(info, {'id': 'inbox', 'name': '文本箱', 'text_only': True,
+                                'avatar_url': '/inbox-avatar.png'})
+        self.config.write_text('{"chat_id":"../../arbitrary"}')
+        with self.assertRaises(ValueError):
+            agent_chat.state('inbox')
+
+    def test_state_never_opens_an_agent_session(self):
+        self.configure()
+        with mock.patch.object(agent_chat, '_read_store') as store:
+            state = agent_chat.state('inbox', title_lookup=mock.Mock(side_effect=AssertionError))
+        store.assert_not_called()
+        self.assertTrue(state['text_only'])
+        self.assertTrue(state['available'])
+        self.assertEqual(state['sessions'], [])
+        self.assertIn('oc_textbox', state['open_url'])
+        self.assertNotIn('secret', state)
+
+    def test_long_text_and_commands_are_read_as_literal_text(self):
+        self.configure()
+        text = '\n  /new\n    <script>alert(1)</script>\n' + '长文字🙂\n' * 3000
+        run = Recorder({'ok': True, 'data': {'items': [{
+            'message_id': 'om_inbox', 'msg_type': 'text', 'create_time': '1000',
+            'sender': {'sender_type': 'user'}, 'body': {'content': json.dumps({'text': text})}}]}})
+        result = agent_chat.messages('inbox', run=run)
+        self.assertEqual(result['messages'][0]['text'], text)
+        self.assertEqual(len(run.calls), 1)
+        argv = run.calls[0]
+        self.assertEqual(argv[argv.index('--as') + 1], 'user')
+        self.assertEqual(json.loads(argv[argv.index('--params') + 1])['container_id'], 'oc_textbox')
+
+    def test_inbox_sends_literal_long_text_via_stdin_without_an_agent(self):
+        self.configure()
+        text = '  /new\n' + '长文字🙂\n    保留缩进\n\n' * 700 + '  '
+        calls = []
+        def run(argv, **kwargs):
+            calls.append(lark_args(argv))
+            payload = json.loads(kwargs['input'])
+            self.assertEqual(payload['receive_id'], 'oc_textbox')
+            self.assertEqual(json.loads(payload['content'])['text'], text)
+            self.assertNotIn(text, argv)
+            return completed({'ok': True, 'data': {'message_id': 'om_literal'}})
+        with mock.patch.object(agent_chat, '_read_store') as store:
+            result = agent_chat.send('inbox', text, run=run)
+        self.assertEqual(result['message']['text'], text)
+        self.assertEqual(len(calls), 1)
+        self.assertIn('/open-apis/im/v1/messages', calls[0])
+        self.assertEqual(calls[0][calls[0].index('--as') + 1], 'user')
+        store.assert_not_called()
+
+    def test_inbox_rejects_images_oversized_text_and_agent_operations(self):
+        self.configure()
+        run = mock.Mock(side_effect=AssertionError('must not call CLI'))
+        with self.assertRaises(ValueError):
+            agent_chat.send('inbox', '文字', images=[b'photo'], run=run)
+        with self.assertRaises(ValueError):
+            agent_chat.send('inbox', '中' * 40001, run=run)
+        with self.assertRaises(ValueError):
+            agent_chat.delete_session('inbox', 's1', '', run=run)
+        with self.assertRaises(ValueError):
+            agent_chat.image('inbox', 'om_fixture', 'img_fixture', run=run)
+        run.assert_not_called()
+
+
 class AgentChatHttpTests(unittest.TestCase):
     """Exercise the real HTTP authentication boundary without contacting Feishu."""
     def setUp(self):
         from serve import Console
         self.temporary = tempfile.TemporaryDirectory()
+        patch = mock.patch.object(agent_chat, 'INBOX_CONFIG', Path(self.temporary.name)/'inbox.json')
+        patch.start()
+        self.addCleanup(patch.stop)
         self.server = Console(('127.0.0.1', 0), Path(self.temporary.name)/'test.sqlite3',
                               remote_password='test-password')
         self.server.public_hosts = {'work.example.com'}
@@ -256,6 +435,40 @@ class AgentChatHttpTests(unittest.TestCase):
                 self.assertEqual(self.request('GET', path)[0], 401)
             fetch.assert_not_called()
             avatar.assert_not_called()
+
+    def test_parallel_chat_assets_load_without_refused_connections(self):
+        headers = self.login()
+        barrier = threading.Barrier(32)
+        def fetch(_):
+            barrier.wait(timeout=10)
+            status, _, body = self.request('GET', '/navigation.js', headers=headers)
+            return status == 200 and b'window.WorkbenchNavigation=' in body
+        with ThreadPoolExecutor(max_workers=32) as pool:
+            self.assertTrue(all(pool.map(fetch, range(32))))
+
+    def test_inbox_requires_login_and_never_uses_agent_events(self):
+        agent_chat.INBOX_CONFIG.write_text('{"chat_id":"oc_textbox"}')
+        self.assertEqual(self.request('GET', '/api/agents/inbox/messages')[0], 401)
+        headers = self.login()
+        with mock.patch.object(agent_chat, 'messages', return_value={'messages': []}) as fetch, \
+                mock.patch.object(self.server, 'agent_events') as events:
+            status, _, body = self.request('GET', '/api/agents/inbox/messages', headers=headers)
+            self.assertEqual(status, 200)
+            self.assertEqual(json.loads(body), {'messages': [], 'cursor': 0})
+            fetch.assert_called_once_with('inbox', limit=50)
+            self.assertEqual(self.request('GET', '/api/agents/inbox/events', headers=headers)[0], 404)
+            self.assertEqual(self.request('GET', '/api/agents/inbox/avatar', headers=headers)[0], 404)
+            events.assert_not_called()
+        headers |= {'Content-Type': 'application/json', 'Origin': 'https://work.example.com',
+                    'X-Reminder-Token': self.server.token}
+        with mock.patch.object(agent_chat, '_cli') as cli:
+            self.assertEqual(self.request('POST', '/api/agents/inbox/send', '{"text":" "}', headers)[0], 400)
+            cli.assert_not_called()
+        with mock.patch.object(agent_chat, '_cli', return_value=completed({'ok': True, 'data': {'message_id': 'om_sent'}})) as cli:
+            status, _, body = self.request('POST', '/api/agents/inbox/send', '{"text":"  /new\\n  "}', headers)
+            self.assertEqual(status, 200)
+            self.assertEqual(json.loads(body)['message']['text'], '  /new\n  ')
+            self.assertIn('input_text', cli.call_args.kwargs)
 
     def test_remote_avatar_uses_authenticated_same_origin_image(self):
         headers = self.login()
@@ -294,7 +507,7 @@ class AgentChatHttpTests(unittest.TestCase):
                 headers | {'Origin':'https://other.example.com'})[0], 403)
             send.assert_not_called()
             self.assertEqual(self.request('POST', '/api/agents/bailong/send', body, headers)[0], 200)
-            send.assert_called_once_with('bailong', 'remote fixture')
+            send.assert_called_once_with('bailong', 'remote fixture', images=None)
 
     def test_unconfigured_host_is_rejected_even_with_session(self):
         with mock.patch.object(agent_chat, 'list_agents') as listing:

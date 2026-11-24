@@ -10,7 +10,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from store import Store
-from reminder_core import cadence, sources
+from reminder_core import cadence
 from reminder_core.repository import TaskRepository
 from reminder_core.task_service import TaskService
 from reminder_core.followups import create
@@ -124,39 +124,23 @@ class SayOncePerDayTests(unittest.TestCase):
 
 
 class MailSourceTests(unittest.TestCase):
-    def test_both_accounts_are_read_and_failures_are_explicit(self):
-        def fake(argv, timeout=180, env=None, input_text=None):
-            if "secondary" in " ".join(argv):
-                raise RuntimeError("连接失败")
-            return json.dumps({"complete": True, "emails": [
-                {"date": "Mon, 10 Nov 2026", "from": "hr@bank.cn", "subject": "笔试通知",
-                 "body": "请于 11 月 12 日\n19:00 参加笔试", "body_truncated": False}]})
-        with mock.patch.object(sources, "command", side_effect=fake):
-            status, sections = sources.collect_mail({"mail_lookback_days": 3})
-        self.assertTrue(status["mail_primary"]["ok"])
-        self.assertEqual(status["mail_primary"]["count"], 1)
-        self.assertFalse(status["mail_secondary"]["ok"])
-        text = sections[0]
-        self.assertIn("主邮箱：最近 3 天收件箱 1 封", text)
-        self.assertIn("请于 11 月 12 日 19:00 参加笔试", text)
-        self.assertIn("备用邮箱\n该邮箱读取失败，不等于没有新邮件。", text)
+    def test_mail_source_accounts_are_independent_connections(self):
+        from reminder_core.inputs.service import InputService
+        with tempfile.TemporaryDirectory() as folder:
+            inputs=InputService(Store(Path(folder)/'mail.sqlite3'))
+            for name,host in [('网易','imap.163.com'),('QQ','imap.qq.com')]:
+                conn=inputs.connection({'kind':'imap','name':name,'config':{'host':host,'username':'test@example.com'},'password':'example-auth'})
+                source=inputs.save_source({'spec':{'name':name,'connector':'mail.imap','resource':{'mailbox':'INBOX'},
+                    'selection':{'mode':'window','lookback_hours':72}},'binding':{'connection_id':conn['id']}})
+                self.assertEqual(source['binding']['connection_id'],conn['id'])
+            self.assertEqual(len(inputs.repo.connections()),2)
 
-    def test_zero_days_disables_mail(self):
-        with mock.patch.object(sources, "command") as run:
-            self.assertEqual(sources.collect_mail({"mail_lookback_days": 0}), ({}, []))
-            run.assert_not_called()
-
-    def test_command_reads_inbox_only_in_wsl(self):
-        argv = sources.mail_command("primary", 3)
-        joined = " ".join(argv)
-        self.assertIn("mail.py", joined)
-        self.assertIn("--account primary search --days 3 --include-body", joined)
-        self.assertNotIn("setup", joined)
-
-    def test_setting_range(self):
-        validate_settings(DEFAULTS | {"mail_lookback_days": 0})
+    def test_source_time_range_validation(self):
+        from reminder_core.inputs.contracts import validate_spec
+        base={'name':'邮箱','connector':'mail.imap','resource':{'mailbox':'INBOX'},'selection':{'mode':'window','lookback_hours':72}}
+        self.assertEqual(validate_spec(base)['selection']['lookback_hours'],72)
         with self.assertRaises(ValueError):
-            validate_settings(DEFAULTS | {"mail_lookback_days": 15})
+            validate_spec(dict(base,selection={'mode':'window','lookback_hours':0}))
 
 
 if __name__ == "__main__":
