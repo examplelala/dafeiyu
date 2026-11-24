@@ -12,7 +12,7 @@ import uuid
 import urllib.error
 from .settings import BASE, TZ, now, parse_time, validate_settings
 
-from .sources import command
+from .process import command
 from .model_fallback import ModelFallback, model_chain, can_fallback
 
 PLAN_SCHEMA = {
@@ -23,16 +23,18 @@ PLAN_SCHEMA = {
             "properties": {
                 "item_id": {"type": "string"}, "title": {"type": "string"},
                 "why_now": {"type": "string"}, "source": {"type": "string"},
+                "evidence_ids": {"type": "array", "minItems": 1, "maxItems": 10, "items": {"type": "string"}},
                 "notify_at": {"type": ["string", "null"]},
                 "deadline": {"type": ["string", "null"]},
-            }, "required": ["item_id", "title", "why_now", "source", "notify_at", "deadline"]}},
+            }, "required": ["item_id", "title", "why_now", "source", "notify_at", "deadline", "evidence_ids"]}},
         "state_updates": {"type": "array", "maxItems": 30, "items": {
             "type": "object", "additionalProperties": False,
             "properties": {"item_id": {"type": "string"},
                            "status": {"type": "string", "enum": ["completed", "dismissed"]},
                            "evidence": {"type": "string"},
-                           "observed_at": {"type": "string"}},
-            "required": ["item_id", "status", "evidence", "observed_at"]}},
+                           "observed_at": {"type": "string"},
+                           "evidence_ids": {"type": "array", "minItems": 1, "maxItems": 10, "items": {"type": "string"}}},
+            "required": ["item_id", "status", "evidence", "observed_at", "evidence_ids"]}},
         "say": {"type": "string", "maxLength": 600},
         "followups": {"type": "array", "maxItems": 6, "items": {
             "type": "object", "additionalProperties": False,

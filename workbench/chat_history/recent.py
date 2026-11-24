@@ -19,7 +19,7 @@ def message_priority(record):
     return 2
 
 
-def recent(service, module, hours=48, max_chars=14000, until=None):
+def recent(service, module, hours=48, max_chars=14000, until=None, source_ids=None, path_filter=None):
     service._validate(module, 1, 0)
     if type(hours) is not int or not 1 <= hours <= 720:
         raise ValueError('历史回看时间无效')
@@ -28,6 +28,9 @@ def recent(service, module, hours=48, max_chars=14000, until=None):
     end = service.clock() if until is None else until
     start = end - hours * 3600
     status = service.status(module)
+    if source_ids is not None:
+        source_ids = set(source_ids)
+        status['sources'] = [s for s in status['sources'] if s['id'] in source_ids]
     records, conversations, internal = {}, {}, set()
     with service.connect() as db:
         rows = db.execute('''SELECT f.logical_id,f.path,f.metadata,f.source_id,
@@ -37,6 +40,10 @@ def recent(service, module, hours=48, max_chars=14000, until=None):
               AND m.stamp>=? AND m.stamp<=?
             ORDER BY m.stamp DESC,m.position DESC,f.logical_id,m.event_id,f.id''', (module,start,end))
         for row in rows:
+            if source_ids is not None and row['source_id'] not in source_ids:
+                continue
+            if path_filter is not None and not path_filter(row['path']):
+                continue
             key = (row['logical_id'],row['event_id'])
             meta = json.loads(row['metadata'])
             # Desktop approval assessments embed whole transcripts as machine

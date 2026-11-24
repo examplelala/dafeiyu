@@ -3,7 +3,6 @@ import json
 
 from .contracts import ExecutionResult
 from .model_adapter import invoke_model, model_plan
-from .sources import collect
 from .settings import BASE, now
 from .web_fetcher import PublicWebFetcher
 
@@ -66,20 +65,33 @@ class QueryExecutor:
 
 class ScanExecutor:
     def __init__(self, collector=None, planner=None, store=None):
-        self.collector = collector or collect
+        self.collector = collector
+        self.inputs = None
+        self.store = store
         self.planner = planner or (lambda context,config,use_default=False:model_plan(context,config,use_default,store=store))
 
     def execute(self, params):
         sources = {}
+        raw, cost = "", None
         trace = params.get('_trace', lambda *args, **kwargs: None)
         step = trace('采集事项与对话材料', 'running')
         try:
-            sources, context = self.collector(params["config"])
+            bundle = None
+            if self.collector is not None:
+                sources, context = self.collector(params["config"])
+            else:
+                from .inputs.coordinator import analysis_context
+                if self.inputs is None:
+                    if self.store is None:
+                        raise ValueError("检查待办需要注入当前数据仓库")
+                    from .inputs.service import InputService
+                    self.inputs = InputService(self.store)
+                bundle = self.inputs.coordinator.collect(params.get("legacy_run_id"), trace)
+                sources = {r['source_id']: r for r in bundle['receipts']}
+                context = analysis_context(bundle)
             trace('采集事项与对话材料', data={'sources': sources}, step_id=step)
             if not any(v["ok"] for v in sources.values()):
                 raise ValueError("全部数据源采集失败")
-            context += params.get("stored_context", "")
-            (BASE / "context.md").write_text(context, encoding="utf-8")
             step = trace('规划事项与后续安排', 'running')
             if params.get("use_default"):
                 plan, cost, raw = self.planner(context, params["config"], True)
@@ -89,11 +101,80 @@ class ScanExecutor:
                 model_meta = json.loads(raw.lstrip("\ufeff"))
             except (ValueError,TypeError):
                 model_meta = {}
-            trace('规划事项与后续安排', data={'candidates': len(plan.get('candidates', []))}, step_id=step)
-            return ExecutionResult(True, {"plan": plan, "context": context,"model_used":model_meta.get("model_used"),"model_attempts":model_meta.get("model_attempts",[])}, cost_usd=cost, sources=sources, raw_output=raw)
+            rejections, withheld = [], []
+            if bundle is not None:
+                plan, rejections, withheld = self.filter_evidence(plan, bundle)
+            delivery_checks = self.inputs.delivery_checks(params["config"]) if self.inputs and params.get('apply', True) else {'ok': False}
+            if bundle is not None and any(r.get('mandatory') and (not r['ok'] or not r['coverage_complete']) for r in bundle['receipts']):
+                delivery_checks = {'ok': False, 'errors': ['必需的内部状态未完整读取，本轮只保存分析。']}
+            trace('规划事项与后续安排', data={'candidates': len(plan.get('candidates', [])),
+                'evidence_rejections': rejections, 'withheld_actions': withheld}, step_id=step)
+            return ExecutionResult(True, {"plan": plan, "context": context, "delivery_checks": delivery_checks,
+                "evidence_rejections": rejections, "withheld_actions": withheld,
+                "model_used":model_meta.get("model_used"),"model_attempts":model_meta.get("model_attempts",[])}, cost_usd=cost, sources=sources, raw_output=raw)
         except Exception as exc:
             trace('扫描未完成', 'failed', {'error': str(exc)}, step_id=step)
-            return ExecutionResult(False, error=str(exc), sources=sources, raw_output=getattr(exc, "raw_output", ""))
+            return ExecutionResult(False, error=str(exc), sources=sources, cost_usd=cost,
+                                   raw_output=getattr(exc, "raw_output", "") or raw)
+
+    @classmethod
+    def filter_evidence(cls, plan, bundle):
+        """Reject unsupported proposals individually before any business writes."""
+        accepted = dict(plan)
+        rejections, withheld = [], []
+        for kind in ('candidates', 'state_updates'):
+            accepted[kind] = []
+            for index, entry in enumerate(plan.get(kind, [])):
+                try:
+                    cls.validate_evidence({kind: [entry]}, bundle)
+                except ValueError as exc:
+                    rejections.append({'kind': kind, 'index': index,
+                        'item_id': entry.get('item_id') if isinstance(entry, dict) else None,
+                        'reason': str(exc)})
+                else:
+                    accepted[kind].append(entry)
+        # These unstructured outputs have no evidence IDs of their own. Do not
+        # let a rejected proposal reach the user through another delivery path.
+        if rejections:
+            if accepted.get('followups'):
+                withheld.append({'kind': 'followups', 'count': len(accepted['followups']),
+                    'reason': '本轮有建议未通过证据核对，后续安排暂不执行'})
+                accepted['followups'] = []
+            if accepted.get('say'):
+                withheld.append({'kind': 'say', 'count': 1,
+                    'reason': '本轮有建议未通过证据核对，即时通知暂不发送'})
+                accepted['say'] = ''
+        return accepted, rejections, withheld
+
+    @staticmethod
+    def validate_evidence(plan, bundle):
+        from .settings import parse_time
+        evidence = {r['evidence_id']: r for r in bundle['evidence'] + bundle['reference']}
+        for candidate in plan.get('candidates', []):
+            if not isinstance(candidate, dict):
+                raise ValueError('候选事项格式无效')
+            refs = candidate.get('evidence_ids') or []
+            if not isinstance(refs,list) or not refs or any(not isinstance(ref,str) or ref not in evidence for ref in refs):
+                raise ValueError('候选事项缺少本轮可定位证据')
+            if not any(evidence[r]['purpose']=='evidence' and evidence[r]['actor'] not in ('assistant','system') for r in refs):
+                raise ValueError('候选事项不能仅由已有台账或系统输出产生')
+        for update in plan.get('state_updates', []):
+            if not isinstance(update, dict):
+                raise ValueError('状态更新格式无效')
+            refs = update.get('evidence_ids') or []
+            if not isinstance(refs,list) or any(not isinstance(r,str) or r not in evidence for r in refs):
+                raise ValueError('状态更新引用了不存在的证据')
+            records = [evidence[r] for r in refs]
+            try:
+                observed = parse_time(update['observed_at'])
+            except (ValueError,KeyError,TypeError):
+                raise ValueError('状态反馈缺少可确认原始时间') from None
+            quote = update.get('evidence')
+            valid = isinstance(quote, str) and bool(quote.strip()) and any(
+                r['purpose'] == 'evidence' and r['actor'] == 'user' and r['kind'] == 'message' and r.get('event_at')
+                and parse_time(r['event_at']) == observed and quote in r['text'] for r in records)
+            if not valid:
+                raise ValueError('状态更新必须引用本轮原始用户消息及其时间')
 
 
 class ExecutorRegistry:

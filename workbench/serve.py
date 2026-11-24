@@ -9,6 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import sys
 import threading
@@ -18,6 +19,8 @@ import webbrowser
 from store import BASE, Store
 from app import routes
 from app.agent_events import AgentEvents
+from app.file_browser import FileBrowser
+from app.manager_credits import ManagerCredits
 from reminder_core import capabilities as caps
 from reminder_core.repository import TaskRepository
 from reminder_core.task_service import TaskService
@@ -31,7 +34,7 @@ from app.application import Application
 from core.infrastructure.pump import MessagePump
 
 
-from app.pages import LOGIN_PAGE
+from app.pages import LOGIN_PAGE, login_page, local_window_destination
 
 
 def session_token(password):
@@ -41,15 +44,21 @@ def session_token(password):
 
 class Console(ThreadingHTTPServer):
     daemon_threads = True
+    # Windows Python 3.10 defaults to five pending connections. A cold page load
+    # through the HTTP/2 tunnel opens many origin connections at once; queue the
+    # burst instead of refusing assets and leaving navigation uninitialized.
+    request_queue_size = 128
 
     def __init__(self, address, db=None, remote_password=None, allow_local=False):
         super().__init__(address, Handler)
         self.store = Store(db)
-        self.store.import_legacy(BASE)
+        self.store.import_legacy(self.store.path.parent)
         self.repository = TaskRepository(self.store)
         self.task_service = TaskService(self.repository)
         self.auto = AutoContinue(self.store)
         self.executions = ExecutionService(self.store)
+        self.files = FileBrowser(self.store.path.parent)
+        self.manager_credits = ManagerCredits(self.store.path.parent)
         self.application = Application(self.store, self.repository, self.task_service, self.auto, self.executions,
             launch_work=lambda repo: routes.kick_worker(repo),
             launch_auto=lambda manager, identity: routes.kick_auto(manager, identity),
@@ -77,6 +86,8 @@ class Console(ThreadingHTTPServer):
         self.message_pump = None
         self._agent_events = None
         self._agent_events_lock = threading.Lock()
+        self._local_windows = None
+        self._local_windows_lock = threading.Lock()
 
     def set_password(self, password):
         with self.password_lock:
@@ -110,6 +121,13 @@ class Console(ThreadingHTTPServer):
                 self._agent_events = AgentEvents(root / 'agent-events', root / 'agent-events.sqlite3').start()
             return self._agent_events
 
+    def local_windows(self):
+        with self._local_windows_lock:
+            if self._local_windows is None:
+                from app.local_windows import LocalWindows
+                self._local_windows = LocalWindows(self.store)
+            return self._local_windows
+
     def tunnel_changed(self, state):
         with self.runtime_lock:
             if self.runtime is not None:
@@ -117,6 +135,10 @@ class Console(ThreadingHTTPServer):
                 (BASE / 'console-runtime.json').write_text(json.dumps(self.runtime, ensure_ascii=False), encoding='utf-8')
 
     def server_close(self):
+        if self._local_windows is not None:
+            self._local_windows.close()
+        self.manager_credits.close()
+        self.files.close()
         if self._agent_events is not None:
             self._agent_events.close()
         self.public_access.close()
@@ -142,7 +164,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def reply(self, code, payload, content_type="application/json; charset=utf-8", headers=None):
         body = json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode() if isinstance(payload, (dict, list)) else payload
-        headers = {'Cache-Control': 'no-store', **(headers or {})}
+        headers = {'Cache-Control': 'no-store', 'Content-Security-Policy':
+                   "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; "
+                   "frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'", **(headers or {})}
         if code >= 400:
             # Rejected requests may still have an unread POST body.
             self.close_connection = True
@@ -172,9 +196,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         for key, value in headers.items():
             self.send_header(key, value)
-        self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; frame-ancestors 'none'; base-uri 'none'")
         self.end_headers()
-        self.wfile.write(body)
+        if self.command != 'HEAD':
+            self.wfile.write(body)
 
     def valid_host(self):
         host = self.headers.get("Host", "")
@@ -239,6 +263,10 @@ class Handler(BaseHTTPRequestHandler):
         if not self.authenticated() and path not in ("/login", "/style.css", "/theme.css"):
             if path.startswith("/api/"):
                 return self.reply(401, {"error": "请先输入访问口令登录"})
+            query=urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+            identity=query.get('window',[''])[0]
+            if query.get('view')==['local-windows'] and local_window_destination(identity)!='/':
+                return self.redirect('/login?window='+identity)
             return self.redirect("/login")
         try:
             return routes.get(self, path)
@@ -246,6 +274,17 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(400, {"error": str(exc)})
         except Exception as exc:
             self.reply(500, {"error": str(exc)})
+
+    def do_HEAD(self):
+        if not self.valid_host():
+            return self.reply(403, {'error': '请求来源不允许'})
+        if not self.authenticated():
+            return self.reply(401, {'error': '请先登录'})
+        path = urllib.parse.urlsplit(self.path).path
+        if path not in ('/api/files/download', '/api/files/content', '/api/files/slides/content'):
+            return self.reply(405, {'error': '此接口不支持 HEAD'}, headers={'Allow': 'GET, POST'})
+        from app.file_routes import handle
+        return handle(self, path, head=True)
 
     def do_POST(self):
         if not self.valid_host() or not self.origin_allowed():
@@ -257,19 +296,22 @@ class Handler(BaseHTTPRequestHandler):
                 size = int(self.headers.get("Content-Length", "0"))
                 if not 0 < size <= 1024:
                     raise ValueError()
-                value = urllib.parse.parse_qs(self.rfile.read(size).decode()).get("password", [""])[0]
+                fields = urllib.parse.parse_qs(self.rfile.read(size).decode())
+                value = fields.get("password", [""])[0]
                 if self.server.remote_password and secrets.compare_digest(value, self.server.remote_password):
-                    return self.redirect("/", session=True)
+                    return self.redirect(local_window_destination(fields.get("window", [""])[0]), session=True)
             except (ValueError, UnicodeError):
                 pass
-            return self.reply(401, LOGIN_PAGE.replace("{{ERROR}}", "口令不正确，请重新输入。").encode(), "text/html; charset=utf-8")
+            return self.reply(401, login_page("口令不正确，请重新输入。", locals().get("fields", {}).get("window", [""])[0]).encode(), "text/html; charset=utf-8")
         if not self.authenticated():
             return self.reply(401, {"error": "请先登录"})
         if not secrets.compare_digest(self.headers.get("X-Reminder-Token", ""), self.server.token):
             return self.reply(403, {"error": "页面操作凭证已过期，请刷新网页后重试", "code": "page_token_expired"})
         try:
             size = int(self.headers.get("Content-Length", "0"))
-            max_size = 262144 if self.path == "/api/auto/create" else 65536 if self.path == "/api/fish/memory" else 16384
+            max_size = (524288 if self.path == "/api/inspection/import" else 262144 if self.path == "/api/auto/create" else 65536 if self.path == "/api/fish/memory"
+                        # Up to 4 images (10 MB each, base64 encoded) for 白龙 / 大小姐.
+                        else 56 * 1024 * 1024 if (re.fullmatch(r"/api/agents/[a-z]+/send", self.path) or re.fullmatch(r"/api/local-windows/[a-f0-9]{32}/send", self.path)) else 16384)
             if not 0 <= size <= max_size:
                 return self.reply(413, {"error": "请求过大"})
             body = json.loads(self.rfile.read(size) or b"{}")
@@ -285,6 +327,16 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(400, {"error": str(exc)})
         except Exception as exc:
             self.reply(500, {"error": str(exc)})
+
+    def do_PATCH(self):
+        if not self.path.startswith('/api/local-windows/'):
+            return self.reply(405, {'error': '不支持此操作'})
+        return self.do_POST()
+
+    def do_DELETE(self):
+        if not self.path.startswith('/api/local-windows/'):
+            return self.reply(405, {'error': '不支持此操作'})
+        return self.do_POST()
 
     def fish_internal(self):
         # Native pet uses a durable capability token, never the browser session/token.

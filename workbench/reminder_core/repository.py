@@ -230,8 +230,8 @@ class TaskRepository:
         except ValueError:
             return ["%02d:00" % int(row["daily_hour"])]
 
-    def update_schedule_times(self, schedule_id, times, stamp=None):
-        """Set check times; recreates the plan if it was deleted earlier."""
+    def update_schedule_times(self, schedule_id, times, stamp=None, create=True):
+        """Set check times; the scan plan may be recreated after it was deleted."""
         stamp = stamp or dt.datetime.now(TZ)
         times = parse_times(times)
         due = next_slot(stamp, times)
@@ -240,12 +240,32 @@ class TaskRepository:
             if row:
                 db.execute("UPDATE task_schedules SET daily_times=?,daily_hour=?,next_at=? WHERE id=?",
                            (json.dumps(times), int(times[0][:2]), due.isoformat(timespec="seconds"), schedule_id))
-            else:
+            elif create:
                 db.execute("INSERT INTO task_schedules(id,title,action,params,next_at,daily_hour,daily_times,enabled) "
                            "VALUES(?,?,?,?,?,?,?,1)",
                            (schedule_id, "检查待办", "scan", json.dumps({"apply": True}),
                             due.isoformat(timespec="seconds"), int(times[0][:2]), json.dumps(times)))
+            else:
+                raise ValueError("没有这个定时计划")
         return {"id": schedule_id, "times": times, "next_at": due.isoformat(timespec="seconds")}
+
+    def create_daily_schedule(self, title, text, times, stamp=None):
+        """Create a user-owned daily reminder plan materialized into notify tasks."""
+        stamp = stamp or dt.datetime.now(TZ)
+        if not isinstance(title, str) or not 1 <= len(title.strip()) <= 300:
+            raise ValueError("计划标题应为 1–300 字")
+        if not isinstance(text, str) or not 1 <= len(text.strip()) <= 6000:
+            raise ValueError("提醒内容应为 1–6000 字")
+        times = parse_times(times)
+        schedule_id = "daily-" + uuid.uuid4().hex[:12]
+        due = next_slot(stamp, times)
+        with self.store.connect() as db:
+            db.execute("INSERT INTO task_schedules(id,title,action,params,next_at,daily_hour,daily_times,enabled) "
+                       "VALUES(?,?,?,?,?,?,?,1)",
+                       (schedule_id, title.strip(), "notify", json.dumps({"text": text.strip()}, ensure_ascii=False),
+                        due.isoformat(timespec="seconds"), int(times[0][:2]), json.dumps(times)))
+        return {"id": schedule_id, "title": title.strip(), "times": times,
+                "next_at": due.isoformat(timespec="seconds")}
 
     def materialize_schedules(self, stamp):
         value = stamp.isoformat(timespec="seconds")
@@ -259,9 +279,10 @@ class TaskRepository:
                 key = row["id"] + ":" + latest.isoformat()
                 task_id = str(uuid.uuid4())
                 max_attempts = 2 if row["action"] in ("query", "scan") else 1
-                db.execute("INSERT OR IGNORE INTO work_tasks(id,request_key,request_hash,title,action,params,execute_at,requested_for,expires_at,status,notify,origin,max_attempts,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,'pending',0,'schedule',?,?,?)",
+                notify = 1 if row["action"] == "notify" else 0
+                db.execute("INSERT OR IGNORE INTO work_tasks(id,request_key,request_hash,title,action,params,execute_at,requested_for,expires_at,status,notify,origin,max_attempts,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,'pending',?,'schedule',?,?,?)",
                            (task_id, key, key, row["title"], row["action"], row["params"], value, latest.isoformat(),
-                            (stamp + dt.timedelta(hours=24)).isoformat(), max_attempts, value, value))
+                            (stamp + dt.timedelta(hours=24)).isoformat(), notify, max_attempts, value, value))
                 due = next_slot(stamp, times)
                 db.execute("UPDATE task_schedules SET next_at=? WHERE id=?", (due.isoformat(timespec="seconds"), row["id"]))
                 count += 1

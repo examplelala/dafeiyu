@@ -10,7 +10,7 @@ ALLOWED_POST={'chat','memory','quiet','hide','show','exit'}
 _module = None
 _module_lock = threading.Lock()
 
-def create_service():
+def _package():
  # Load the sibling adapter as a private package; do not pollute top-level imports.
  import importlib.util
  import sys
@@ -23,13 +23,20 @@ def create_service():
    package=importlib.util.module_from_spec(spec);sys.modules[spec.name]=package
    try:
     spec.loader.exec_module(package)
-    from importlib import import_module
-    _module=import_module('_workbench_fish.service')
+    _module=package
    except Exception:
     for name in list(sys.modules):
      if name=='_workbench_fish' or name.startswith('_workbench_fish.'):sys.modules.pop(name,None)
     raise
- return _module.FishService()
+ return _module
+
+def companion_module(name):
+ _package()
+ from importlib import import_module
+ return import_module('_workbench_fish.'+name)
+
+def create_service():
+ return companion_module('service').FishService()
 
 def fish_request(action,body=None,*,service):
  if action not in (ALLOWED_GET if body is None else ALLOWED_POST):raise ValueError('不支持的小鱼操作')

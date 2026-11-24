@@ -1,0 +1,427 @@
+--- a/config/config.go
++++ b/config/config.go
+@@ -1112,7 +1112,7 @@
+ 		if proj.Agent.Type == "" {
+ 			return fmt.Errorf("config: %s.agent.type is required", prefix)
+ 		}
+-		if len(proj.Platforms) == 0 && !permissive {
++		if len(proj.Platforms) == 0 && !permissive && (c.Bridge.Enabled == nil || !*c.Bridge.Enabled) {
+ 			return fmt.Errorf("config: %s needs at least one [[projects.platforms]]", prefix)
+ 		}
+ 		for j, p := range proj.Platforms {
+--- /dev/null
++++ b/config/bridge_local_test.go
+@@ -0,0 +1,17 @@
++package config
++
++import (
++	"testing"
++)
++
++func TestBridge_LocalProjectWithoutNativePlatform(t *testing.T) {
++	enabled := true
++	cfg := &Config{Bridge: BridgeConfig{Enabled: &enabled}, Projects: []ProjectConfig{{Name: "local", Agent: AgentConfig{Type: "claudecode"}}}}
++	if err := cfg.validate(); err != nil {
++		t.Fatal(err)
++	}
++	enabled = false
++	if err := cfg.validate(); err == nil {
++		t.Fatal("platform-less project without bridge was accepted")
++	}
++}
+--- a/core/bridge.go
++++ b/core/bridge.go
+@@ -36,6 +36,9 @@
+ 
+ 	enginesMu sync.RWMutex
+ 	engines   map[string]*bridgeEngineRef // project name → engine ref
++	turnMu    sync.Mutex
++	turns     map[string]map[string]any
++	bootID    string
+ }
+ 
+ type bridgeEngineRef struct {
+@@ -120,6 +123,8 @@
+ }
+ 
+ type bridgeCardAction struct {
++	Answer     string `json:"answer,omitempty"`
++	RequestID  string `json:"request_id,omitempty"`
+ 	Type       string `json:"type"`
+ 	SessionKey string `json:"session_key"`
+ 	Action     string `json:"action"`
+@@ -191,6 +196,8 @@
+ 		insecure:    insecure,
+ 		adapters:    make(map[string]*bridgeAdapter),
+ 		engines:     make(map[string]*bridgeEngineRef),
++		turns:       make(map[string]map[string]any),
++		bootID:      GenerateToken(12),
+ 	}
+ }
+ 
+@@ -219,7 +226,7 @@
+ 	mux.HandleFunc("/bridge/sessions", bs.corsHTTP(bs.authHTTP(bs.handleSessions)))
+ 	mux.HandleFunc("/bridge/sessions/", bs.corsHTTP(bs.authHTTP(bs.handleSessionRoutes)))
+ 
+-	addr := fmt.Sprintf(":%d", bs.port)
++	addr := fmt.Sprintf("127.0.0.1:%d", bs.port)
+ 	bs.server = &http.Server{Addr: addr, Handler: mux}
+ 
+ 	go func() {
+@@ -938,6 +945,11 @@
+ 	)
+ 
+ 	if ref.platform.handler != nil {
++		if a.capabilities["turn_lifecycle"] && !strings.HasPrefix(strings.TrimSpace(m.Content), "/") {
++			if !a.beginTurn(m, ref, msg) {
++				return
++			}
++		}
+ 		ref.platform.handler(ref.platform, msg)
+ 	}
+ }
+@@ -956,6 +968,13 @@
+ 		return
+ 	}
+ 
++	if ca.RequestID != "" {
++		permission := ref.engine.bridgePermission(ca.SessionKey)
++		if permission == nil || permission["request_id"] != ca.RequestID {
++			_ = a.server.sendToAdapter(a.platform, map[string]any{"type": "error", "code": "stale_permission", "session_key": ca.SessionKey, "reply_ctx": ca.ReplyCtx})
++			return
++		}
++	}
+ 	// perm: — permission response; convert to a regular message for the engine
+ 	if strings.HasPrefix(ca.Action, "perm:") {
+ 		var responseText string
+@@ -969,13 +988,20 @@
+ 		default:
+ 			return
+ 		}
+-		a.dispatchAsPermissionResponse(ref, ca.SessionKey, ca.ReplyCtx, responseText)
+-		return
+-	}
+-
++		a.dispatchAsPermissionResponse(ref, ca.SessionKey, ca.ReplyCtx, responseText, ca.RequestID)
++		return
++	}
++
++	if ca.Action == "askq:answer" {
++		if ca.RequestID == "" || strings.TrimSpace(ca.Answer) == "" {
++			return
++		}
++		a.dispatchAsMessage(ref, ca.SessionKey, ca.ReplyCtx, ca.Answer, ca.RequestID)
++		return
++	}
+ 	// askq: — AskUserQuestion answer; forward as a regular message
+ 	if strings.HasPrefix(ca.Action, "askq:") {
+-		a.dispatchAsMessage(ref, ca.SessionKey, ca.ReplyCtx, ca.Action)
++		a.dispatchAsMessage(ref, ca.SessionKey, ca.ReplyCtx, ca.Action, ca.RequestID)
+ 		return
+ 	}
+ 
+@@ -1011,7 +1037,7 @@
+ 
+ // dispatchAsMessage converts a card action into a regular user message
+ // and dispatches it to the engine's message handler.
+-func (a *bridgeAdapter) dispatchAsMessage(ref *bridgeEngineRef, sessionKey, replyCtx, content string) {
++func (a *bridgeAdapter) dispatchAsMessage(ref *bridgeEngineRef, sessionKey, replyCtx, content string, requestID ...string) {
+ 	if ref.platform.handler == nil {
+ 		return
+ 	}
+@@ -1023,6 +1049,9 @@
+ 		Content:    content,
+ 		ReplyCtx:   newBridgeReplyCtx(a, sessionKey, replyCtx),
+ 	}
++	if len(requestID) > 0 {
++		msg.PermissionRequestID = requestID[0]
++	}
+ 	go ref.platform.handler(ref.platform, msg)
+ }
+ 
+@@ -1032,7 +1061,7 @@
+ // (e.g. user tapped an old "Allow" card after the session was reset) —
+ // preventing the literal "allow"/"deny" string from reaching the agent's
+ // prompt stream (issue #826).
+-func (a *bridgeAdapter) dispatchAsPermissionResponse(ref *bridgeEngineRef, sessionKey, replyCtx, content string) {
++func (a *bridgeAdapter) dispatchAsPermissionResponse(ref *bridgeEngineRef, sessionKey, replyCtx, content string, requestID ...string) {
+ 	if ref.platform.handler == nil {
+ 		return
+ 	}
+@@ -1045,6 +1074,9 @@
+ 		ReplyCtx:             newBridgeReplyCtx(a, sessionKey, replyCtx),
+ 		IsPermissionResponse: true,
+ 	}
++	if len(requestID) > 0 {
++		msg.PermissionRequestID = requestID[0]
++	}
+ 	go ref.platform.handler(ref.platform, msg)
+ }
+ 
+@@ -1197,6 +1229,17 @@
+ 		return
+ 	}
+ 
++	owned := false
++	for _, candidate := range ref.engine.sessions.ListSessions(sessionKey) {
++		if candidate.ID == sub {
++			owned = true
++			break
++		}
++	}
++	if !owned {
++		bridgeError(w, http.StatusNotFound, "session not found")
++		return
++	}
+ 	switch r.Method {
+ 	case http.MethodGet:
+ 		s := ref.engine.sessions.FindByID(sub)
+@@ -1219,12 +1262,24 @@
+ 			}
+ 		}
+ 		bridgeJSON(w, http.StatusOK, map[string]any{
+-			"id":      s.ID,
+-			"name":    s.GetName(),
+-			"history": histJSON,
++			"id":               s.ID,
++			"name":             s.GetName(),
++			"history":          histJSON,
++			"history_count":    s.HistoryLen(),
++			"busy":             s.Busy(),
++			"agent_session_id": s.GetAgentSessionID(),
++			"boot_id":          bs.bootID,
++			"permission":       ref.engine.bridgePermission(sessionKey),
++			"turn":             bs.turnFor(project, sessionKey, r.URL.Query().Get("request_id")),
+ 		})
+ 
+ 	case http.MethodDelete:
++		s := ref.engine.sessions.FindByID(sub)
++		if s != nil && s.Busy() {
++			bridgeError(w, http.StatusConflict, "session is running")
++			return
++		}
++		ref.engine.cleanupInteractiveState(ref.engine.interactiveKeyForSessionKey(sessionKey))
+ 		if ref.engine.sessions.DeleteByID(sub) {
+ 			bridgeJSON(w, http.StatusOK, map[string]string{"message": "session deleted"})
+ 		} else {
+--- /dev/null
++++ b/core/bridge_local.go
+@@ -0,0 +1,106 @@
++package core
++
++import (
++	"strings"
++	"time"
++)
++
++// TurnResultObserver receives an engine terminal result, independently of its UI rendering.
++// Implementations must not block on external delivery.
++type TurnResultObserver interface {
++	ObserveTurnResult(replyCtx any, text string, turnError error)
++}
++
++func turnKey(project, key, request string) string { return project + "\x00" + key + "\x00" + request }
++
++func (bs *BridgeServer) turnFor(project, key, request string) map[string]any {
++	bs.turnMu.Lock()
++	defer bs.turnMu.Unlock()
++	value := bs.turns[turnKey(project, key, request)]
++	if value == nil {
++		return nil
++	}
++	out := make(map[string]any, len(value))
++	for k, v := range value {
++		out[k] = v
++	}
++	return out
++}
++
++func (a *bridgeAdapter) beginTurn(m bridgeMessage, ref *bridgeEngineRef, msg *Message) bool {
++	if m.MsgID == "" {
++		return false
++	}
++	key := turnKey(ref.platform.project, m.SessionKey, m.ReplyCtx)
++	a.server.turnMu.Lock()
++	if previous := a.server.turns[key]; previous != nil {
++		out := make(map[string]any, len(previous))
++		for k, v := range previous {
++			out[k] = v
++		}
++		a.server.turnMu.Unlock()
++		_ = a.server.sendToAdapter(a.platform, out)
++		return false
++	}
++	// Bound in-memory reconciliation; the web adapter persists its own durable journal.
++	if len(a.server.turns) >= 2048 {
++		a.server.turnMu.Unlock()
++		_ = a.server.sendToAdapter(a.platform, map[string]any{"type": "error", "code": "turn_cache_full", "session_key": m.SessionKey, "reply_ctx": m.ReplyCtx})
++		return false
++	}
++	a.server.turns[key] = map[string]any{"type": "turn_ack", "status": "received", "session_key": m.SessionKey, "reply_ctx": m.ReplyCtx, "msg_id": m.MsgID, "boot_id": a.server.bootID}
++	a.server.turnMu.Unlock()
++	msg.OnAccepted = func() {
++		a.server.turnMu.Lock()
++		value := a.server.turns[key]
++		value["status"] = "accepted"
++		out := make(map[string]any, len(value))
++		for k, v := range value {
++			out[k] = v
++		}
++		a.server.turnMu.Unlock()
++		_ = a.server.sendToAdapter(a.platform, out)
++	}
++	return true
++}
++
++func (bp *BridgePlatform) ObserveTurnResult(replyCtx any, text string, turnError error) {
++	rc, ok := replyCtx.(*bridgeReplyCtx)
++	if !ok {
++		return
++	}
++	bp.server.turnMu.Lock()
++	key := turnKey(bp.project, rc.SessionKey, rc.ReplyCtx)
++	previous := bp.server.turns[key]
++	if previous == nil {
++		bp.server.turnMu.Unlock()
++		return
++	}
++	status := "completed"
++	errorText := ""
++	if turnError != nil {
++		status = "failed"
++		errorText = RedactToken(turnError.Error(), bp.server.token)
++	}
++	result := map[string]any{"type": "turn_result", "status": status, "session_key": rc.SessionKey, "reply_ctx": rc.ReplyCtx, "msg_id": previous["msg_id"], "boot_id": bp.server.bootID, "final_text": text, "error": errorText, "finished_at": time.Now().UTC().Format(time.RFC3339Nano)}
++	bp.server.turns[key] = result
++	bp.server.turnMu.Unlock()
++	_ = bp.server.sendToAdapter(rc.Platform, result)
++}
++
++func (e *Engine) bridgePermission(sessionKey string) map[string]any {
++	key := e.interactiveKeyForSessionKey(sessionKey)
++	e.interactiveMu.Lock()
++	state := e.interactiveStates[key]
++	e.interactiveMu.Unlock()
++	if state == nil {
++		return nil
++	}
++	state.mu.Lock()
++	defer state.mu.Unlock()
++	pending := state.pending
++	if pending == nil {
++		return nil
++	}
++	return map[string]any{"request_id": pending.RequestID, "tool": pending.ToolName, "input": pending.InputPreview, "questions": pending.Questions, "question_index": pending.CurrentQuestion, "is_question": len(pending.Questions) > 0, "session_key": strings.TrimSpace(sessionKey)}
++}
+--- /dev/null
++++ b/core/bridge_local_test.go
+@@ -0,0 +1,66 @@
++package core
++
++import (
++	"errors"
++	"testing"
++)
++
++func TestBridge_LocalTurnLifecycle(t *testing.T) {
++	bs := NewBridgeServer(9810, "secret", "", nil)
++	bp := bs.NewPlatform("local")
++	e := NewEngine("local", &stubAgent{}, nil, "", LangEnglish)
++	ref := &bridgeEngineRef{engine: e, platform: bp}
++	a := &bridgeAdapter{server: bs, platform: "web"}
++	m := bridgeMessage{MsgID: "m1", SessionKey: "web:local:a", ReplyCtx: "turn1"}
++	msg := &Message{}
++	if !a.beginTurn(m, ref, msg) {
++		t.Fatal("first submission rejected")
++	}
++	msg.OnAccepted()
++	if bs.turnFor("local", m.SessionKey, "turn1")["status"] != "accepted" {
++		t.Fatal("missing acceptance")
++	}
++	if a.beginTurn(m, ref, &Message{}) {
++		t.Fatal("duplicate submission accepted")
++	}
++	bp.ObserveTurnResult(&bridgeReplyCtx{Platform: "web", SessionKey: m.SessionKey, ReplyCtx: "turn1"}, "final", nil)
++	result := bs.turnFor("local", m.SessionKey, "turn1")
++	if result["final_text"] != "final" || result["status"] != "completed" {
++		t.Fatalf("bad final: %v", result)
++	}
++	result["status"] = "mutated"
++	if bs.turnFor("local", m.SessionKey, "turn1")["status"] != "completed" {
++		t.Fatal("returned mutable snapshot")
++	}
++	m.ReplyCtx = "turn2"
++	a.beginTurn(m, ref, &Message{})
++	bp.ObserveTurnResult(&bridgeReplyCtx{Platform: "web", SessionKey: m.SessionKey, ReplyCtx: "turn2"}, "", errors.New("failure secret"))
++	result = bs.turnFor("local", m.SessionKey, "turn2")
++	if result["status"] != "failed" || result["error"] == "failure secret" {
++		t.Fatalf("failure not redacted: %v", result)
++	}
++}
++func TestBridge_LocalPermissionSnapshot(t *testing.T) {
++	e := NewEngine("local", &stubAgent{}, nil, "", LangEnglish)
++	key := "web:local:a"
++	if e.bridgePermission(key) != nil {
++		t.Fatal("unexpected permission")
++	}
++	e.interactiveStates[key] = &interactiveState{pending: &pendingPermission{RequestID: "req1", ToolName: "Bash", InputPreview: "pwd"}}
++	if e.bridgePermission(key)["request_id"] != "req1" {
++		t.Fatal("lost request id")
++	}
++}
++
++func TestBridge_LocalStalePermissionCannotApproveNextRequest(t *testing.T) {
++	e := NewEngine("local", &stubAgent{}, nil, "", LangEnglish)
++	key := "web:local:a"
++	e.interactiveStates[key] = &interactiveState{pending: &pendingPermission{RequestID: "new", ToolName: "Bash"}}
++	msg := &Message{SessionKey: key, IsPermissionResponse: true, PermissionRequestID: "old"}
++	if !e.handlePendingPermission(&stubPlatform{}, msg, "allow", key) {
++		t.Fatal("stale callback was not consumed")
++	}
++	if e.interactiveStates[key].pending.RequestID != "new" {
++		t.Fatal("stale callback touched current request")
++	}
++}
+--- a/core/engine.go
++++ b/core/engine.go
+@@ -3655,6 +3655,9 @@
+ 		return false
+ 	}
+ found:
++	if msg.PermissionRequestID != "" && msg.PermissionRequestID != pending.RequestID {
++		return true
++	}
+ 
+ 	// An option click from an AskUserQuestion card is never a permission
+ 	// decision, and a click on an earlier question's card must not answer
+@@ -6369,6 +6372,9 @@
+ 			// decision; only the outbound platform text gets rewritten/suppressed.
+ 			session.AddHistory("assistant", baseResponse)
+ 			sessions.Save()
++			if observer, ok := p.(TurnResultObserver); ok {
++				observer.ObserveTurnResult(replyCtx, baseResponse, event.Error)
++			}
+ 
+ 			isSilent := isSilentReply(baseResponse)
+ 			if !isSilent {
+@@ -6813,6 +6819,9 @@
+ 			return
+ 
+ 		case EventError:
++			if observer, ok := p.(TurnResultObserver); ok {
++				observer.ObserveTurnResult(replyCtx, "", fmt.Errorf("agent turn failed: %v", event.Error))
++			}
+ 			cp.Finalize(ProgressCardStateFailed)
+ 			sp.discard()
+ 			// A backend can create its resumable session before a turn fails
+--- a/core/message.go
++++ b/core/message.go
+@@ -438,6 +438,8 @@
+ 	// "allow"/"deny" typed by a real user must NOT set this flag — they
+ 	// continue to flow through the regular message handler.
+ 	IsPermissionResponse bool
++	// PermissionRequestID binds a callback to the prompt the user actually saw.
++	PermissionRequestID string
+ 	// UserMessageTimeMs is the platform message creation time in Unix milliseconds
+ 	// when known (e.g. Feishu im.message.message_received create_time). Used to
+ 	// drop late redeliveries that reuse a new message_id but an older create_time

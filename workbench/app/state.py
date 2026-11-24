@@ -4,13 +4,10 @@ from reminder_core.model_fallback import ModelFallback
 from reminder_core.views import item_views, task_views
 
 
-VIEWS = {'overview', 'work', 'auto', 'items', 'inspection', 'settings', 'fish', 'bailong', 'daxiaojie', 'codex', 'claude', 'activity', 'timeline'}
-# Older links and the former 事项检查记录 page now open the 检查待办 page.
-ALIASES = {'runs': 'inspection'}
+VIEWS = {'local-windows', 'overview', 'work', 'auto', 'items', 'inspection', 'runs', 'settings', 'fish', 'bailong', 'daxiaojie', 'inbox', 'codex', 'claude', 'activity', 'timeline', 'files'}
 
 
 def page_state(server, view):
-    view = ALIASES.get(view, view)
     if view not in VIEWS:
         raise ValueError('页面不存在')
     store, repo = server.store, server.repository
@@ -37,8 +34,8 @@ def page_state(server, view):
         data['sync_jobs'] = store.list_rows('reminder_jobs', 100)
     if view in ('overview', 'auto'):
         data['auto'] = server.auto.summary()
-    if view in ('overview', 'inspection'):
-        data['inspection'] = inspection.status(store, limit=14 if view == 'overview' else 60)
+    if view in ('overview', 'inspection', 'runs'):
+        data['inspection'] = inspection.status(store, limit=60 if view == 'runs' else 14)
     if view == 'work':
         data['task_view'] = task_views(store, include_inspection=False)
     elif view == 'settings':

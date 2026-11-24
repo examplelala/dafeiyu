@@ -17,7 +17,7 @@ SOURCE_LABELS = {
     'mail_primary': '主邮箱', 'mail_secondary': '备用邮箱',
     'codex': 'Codex 对话', 'claude': 'Claude 对话',
 }
-CONFIG_KEYS = ('lookback_hours', 'mail_lookback_days', 'horizon_hours', 'max_per_run')
+CONFIG_KEYS = ('horizon_hours', 'max_per_run')
 SUCCESS = ('completed', 'partial')
 FAILURE = ('failed', 'interrupted')
 
@@ -61,8 +61,13 @@ def result_summary(result, status=None):
         parts.append(f'安排 {followups} 项后续跟进')
     if updates:
         parts.append(f'记录 {updates} 条事项进展')
-    if not parts and ('created' in result or 'candidates' in result):
+    rejected = len(result.get('evidence_rejections') or [])
+    if not parts and not rejected and ('created' in result or 'candidates' in result):
         parts.append('没有需要新安排的提醒')
+    if rejected:
+        parts.append(f'拦截 {rejected} 条证据不足的建议')
+    if result.get('withheld_actions'):
+        parts.append('相关后续通知暂未执行')
     errors = result.get('errors') or []
     if errors:
         parts.append(f'{len(errors)} 处处理异常')
@@ -114,7 +119,7 @@ def status(store, stamp=None, limit=30):
     # Source health comes from the newest completed check; a run that failed midway
     # never reached some sources, so it would hide them rather than report them.
     read = next((r for r in runs if r['status'] in SUCCESS and r['sources']), None) or         next((r for r in runs if r['status'] != 'running' and r['sources']), None)
-    sources = [{'key': key, 'label': SOURCE_LABELS.get(key, key), 'ok': bool(value.get('ok')),
+    sources = [{'key': key, 'label': value.get('label') or SOURCE_LABELS.get(key, key), 'ok': bool(value.get('ok')),
                 'error': str(value.get('error') or '')[:300]}
                for key, value in (read['sources'] if read else {}).items() if isinstance(value, dict)]
     last = runs[0] if runs else None

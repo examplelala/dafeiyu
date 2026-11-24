@@ -61,8 +61,6 @@ class TaskService:
                 with execution_lock():
                     self.store.release_deferrals()
                     params["feedback_sync"] = sync_pending(self.store)
-            params["stored_context"] = "\n## 持久事项台账\n" + json.dumps(self.store.list_rows("items", 2000), ensure_ascii=False)
-            params["stored_context"] += "\n## 已安排提醒\n" + json.dumps(self.store.list_rows("reminders", 2000), ensure_ascii=False)
             params["legacy_run_id"] = self.store.start_run("APPLY" if apply else "DRY_RUN", config, "task:" + task["id"])
             self.repository.run_context(task["run_id"], {"legacy_run_id": params["legacy_run_id"]})
             if not config["enabled"]:
@@ -85,11 +83,11 @@ class TaskService:
             self.store.finish_run(run_id, "paused", {"feedback_sync": feedback}, {})
             return ExecutionResult(True, {"paused": True, "legacy_run_id": run_id})
         apply = params.get("apply", True)
-        can_apply = apply and all(execution.sources.get(k, {}).get("ok") for k in ("tasks", "calendar"))
+        can_apply = apply and execution.payload.get("delivery_checks", {}).get("ok") is True
         with execution_lock():
-            if apply:
-                self.store.enrich_legacy_titles(execution.payload.get("context", ""))
             result = process_plan(self.store, run_id, execution.payload["plan"], params["config"], can_apply)
+            result['evidence_rejections'] = execution.payload.get('evidence_rejections', [])
+            result['withheld_actions'] = execution.payload.get('withheld_actions', [])
             result["followups"] = {"created": [], "skipped": []}
             if can_apply:
                 from .followups import create, say_request
@@ -124,10 +122,11 @@ class TaskService:
         result["feedback_sync"] = feedback
         result["errors"].extend(feedback["errors"])
         if apply and not can_apply:
-            result["errors"].append("任务或日历查询失败，本轮仅预览，未创建新提醒")
+            result["errors"].append("提醒目标核对未完成，本轮仅预览，未创建新提醒")
         partial = any(not v["ok"] for v in execution.sources.values()) or bool(result["errors"])
         self.store.finish_run(run_id, "partial" if partial else "completed", result, execution.sources, cost=execution.cost_usd, raw=execution.raw_output)
-        return ExecutionResult(not partial, {"legacy_run_id": run_id, **result}, error="部分来源或提醒操作失败" if partial else "", cost_usd=execution.cost_usd)
+        return ExecutionResult(not partial, {"legacy_run_id": run_id, **result}, error="部分来源或提醒操作失败" if partial else "",
+                               cost_usd=execution.cost_usd, sources=execution.sources, raw_output=execution.raw_output)
 
     def finish(self, task, params, result):
         if task["action"] == "scan" and params.get("legacy_run_id"):

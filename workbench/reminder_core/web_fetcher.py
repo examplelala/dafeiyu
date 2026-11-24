@@ -49,11 +49,14 @@ class PageText(html.parser.HTMLParser):
 
 
 class PublicWebFetcher:
+    def __init__(self, timeout=25):
+        self.timeout = timeout
+
     def fetch(self, url):
         public_url(url)
         request = urllib.request.Request(url, headers={"User-Agent": "PersonalReminder/1.0 (read-only information check)"})
         opener = urllib.request.build_opener(Redirects())
-        with opener.open(request, timeout=25) as response:
+        with opener.open(request, timeout=self.timeout) as response:
             final = response.geturl()
             public_url(final)
             raw = response.read(1024 * 1024 + 1)

@@ -11,7 +11,6 @@ import sys
 import uuid
 from store import BASE, TZ, Store, execution_lock, now, parse_time, validate_settings
 
-from .sources import collect
 from .model_adapter import model_plan
 from .policy import validate_candidate
 from .calendar_delivery import create_calendar

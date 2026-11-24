@@ -45,14 +45,17 @@ _REGISTRY = None
 
 
 def _build():
-    from . import items, message, remind, schedule
+    from . import items, message, remind, schedule, window_push
     return {
         "remind.create": Capability("remind.create", "L1", "在指定时间发一条提醒", remind.create),
         "task.schedule": Capability("task.schedule", "L1", "在指定时间查询或通知", schedule.create),
         "task.cancel": Capability("task.cancel", "L1", "取消一个定时任务", schedule.cancel),
         "task.delete": Capability("task.delete", "L1", "删除任务及其执行记录", schedule.delete_task),
+        "schedule.create": Capability("schedule.create", "L1", "创建每日重复提醒", schedule.create_daily),
+        "schedule.update": Capability("schedule.update", "L1", "修改定时计划的每日时刻", schedule.update_daily),
         "schedule.delete": Capability("schedule.delete", "L1", "删除一个定时计划", schedule.delete_schedule),
-        "item.update": Capability("item.update", "L1", "标记事项完成或恢复", items.update),
+        "item.update": Capability("item.update", "L1", "标记事项完成、取消、改期、记录进展或恢复", items.update),
+        "window.push": Capability("window.push", "L2", "推送本地窗口结果到小鱼", window_push.send),
         "message.send": Capability("message.send", "L2", "向本人发送飞书消息", message.send),
     }
 

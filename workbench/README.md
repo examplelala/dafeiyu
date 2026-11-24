@@ -2,16 +2,86 @@
 
 当前全仓架构、模块职责、调用链、局限性和扩展边界见[根目录 README](../README.md)。本页保留工作台的操作与配置说明。
 
+## 文件浏览与下载
+
+侧栏「文件」或 `/files` 沿用现有登录，提供本地固定/可移动磁盘浏览、完整目录路径跳转、面包屑、分页列表、文件名搜索和单个原文件下载。快捷目录为 `F:\hema\project\claude-web\求职_秋招2026`、`F:\hema\project\claude-web\中期答辩汇报`、论文工作区和 `F:\dafeiyu\output`，仅作为收藏，不构成目录白名单。不存在或无法读取的快捷目录不显示；Windows 工作台账户能读取的其他普通本地文件仍可访问。
+
+文件页只读，不提供 ZIP、上传、删除、重命名或移动。UNC、设备路径、备用数据流、相对路径不接受；密钥、`.env`、凭据目录、工作台内部数据库和执行状态自动保护。普通 JSON、代码、隐藏文件不因类型一律屏蔽。链接先解析最终位置，下载打开文件后再次核对句柄实际路径。保护规则不能识别普通文档中所有可能的敏感内容，登录后的本地文件访问范围比原工作台更广。
+
+PDF、Word、PPT、表格、图片、音视频、代码、文本和压缩包使用不同图标。支持预览的文件点击名称或眼睛按钮打开预览，独立下载按钮始终保存原文件。PDF 使用本地 PDF.js 6.5.438，支持桌面/手机上下连续滚动、页码跳转与缩放；按可见区域和相邻页渲染，远处页面释放画布，缩放时保留阅读位置；图片直接查看，常见音视频使用浏览器播放器。文本、Markdown、HTML/SVG 和代码按纯文字显示，不执行原文件脚本。PPT/PPTX/PPTM/PPSX 在 Windows 本地通过 PowerPoint 生成静态 PDF 预览，保留图片与排版，并复用连续滚动查看器；不提供动画、转场或播放。DOCX/DOCM、XLSX/XLSM 在本机读取 OOXML 提供文字预览，不执行宏或公式，不保留完整排版；旧 DOC 等格式继续下载打开。所有预览沿用登录和文件保护，不上传第三方服务。
+
+预览限额：PDF 100 MiB、图片 25 MiB、Office 源文件 32 MiB；文本最多读取 1 MiB、显示 200000 字符，截短明确提示。Office 单个 XML 最大 4 MiB、累计读取最大 16 MiB，拒绝 DTD/实体和异常压缩比；PPT 文字回退最多 100 页，表格最多 3 张工作表、每表 200 行 30 列。解析最多 2 个并发请求，PDF 最多保留 8 个画布，每页最多 400 万像素，关闭预览时释放 iframe/媒体资源。PDF 脚本、Worker、CMaps 和字体均随工作台本地提供，只在打开 PDF 时加载，来源和重建方法见 `static/vendor/README.md`。
+
+目录每页 100 项，单次最多扫描 50000 项或 5 秒，达到上限明确显示不完整状态。搜索仅匹配文件名，限定当前目录及子目录；后台可取消，最多 200 个结果、100000 个扫描项、30 秒，不递归跟随链接或进入常见依赖/缓存目录，跳过项和截断状态随结果显示。搜索不建立全盘索引。
+
+下载以 256 KiB 缓冲读写，浏览器直接接收附件，不使用 `fetch/blob` 缓存文件，不压缩响应。提供 `HEAD`、单段 Range（含后缀范围）、206/416 和 If-Range；多段或无法识别的 Range 保守回退整份响应。Windows 读取句柄禁止并发写入和删除，已被写入/独占的文件提示稍后重试。NTFS 可读取 USN 时提供强版本标记，否则使用弱标记，不能确认版本的续传重新完整传输。是否自动续传由客户端决定。最多 3 个并发下载，中断关闭文件并释放名额。`file-downloads.jsonl` 记录时间、路径、大小、写出字节数和状态，超过 5 MiB 轮转一次；`sent` 仅表示服务端写出，不证明客户端保存成功。日志不入 Git。
+
+实现位于 `app/file_browser.py`、`app/file_transfer.py`、`app/file_routes.py` 和 `static/files.*`。Linux 开发服务默认仅开放独立测试数据库所在目录；正式磁盘浏览由 Windows 提供。验证：`python -m unittest discover -s workbench/tests -p test_file_browser.py -v`；`node workbench/tests/files_ui.cjs` 支持 `PLAYWRIGHT_MODULE` / `CHROME_PATH`，所有文件与数据库均为临时测试数据。
+
+PPT 转换位于 `app/slide_preview.py` 和 `tools/render-slides.ps1`：后台最多排队 3 项、同时转换 1 项，每次转换超时 90 秒；转换的是只读源文件的私有副本，强制禁用宏。已有 PowerPoint 进程时避免复用或关闭用户正在编辑的文稿，未命中缓存的预览可能回退文字；转换失败时 PPTX/PPTM/PPSX 保留文字预览，旧 PPT 提示下载。`preview-cache/` 是受保护、忽略入库的内部缓存，源文件路径和文件版本构成缓存键，修改源文件会重新生成；成功转换后按最近生成顺序清理，目标上限 32 份 / 512 MiB（正在读取的 Windows 文件可能延后清理）。输出 PDF 最大 100 MiB；缓存访问仍需验证原文件路径和版本，支持 Range / HEAD，不暴露缓存目录地址。关闭弹窗停止轮询和加载，已启动的后台转换可以完成以便下次复用。PowerPoint 自动化依赖本机安装和可用的桌面账户，原文件下载始终不变。
+
+预览类型和解析位于 `app/file_types.py`、`app/file_preview.py`；PDF 查看器为 `static/file-pdf.*`。验证 `test_file_preview.py`、`test_slide_preview.py` 与 `file_preview_ui.cjs`，覆盖连续滚动、80 页混合尺寸文档、画布上限、PPT 版式和文字回退、缓存版本、关闭取消、鉴权、原文件下载及桌面/手机布局。Windows 实际转换验证：先运行 `tests/create_slide_fixture.ps1 -Folder <临时测试目录>`，再运行 `python tests/slide_preview_windows.py --fixture <测试.pptx>`；始终使用独立临时数据库。
+
 工作台按接入、场景、能力、基础设施四层组织。普通查询/扫描和 Claude Code 共用运行控制、Run/Attempt、结果事件与验收记录；任务队列和 AI 批次保留各自调度控制器。
 到期提醒进入独立提醒场景；执行反馈消费持久结果事件，生成发言意图，各渠道独立投递。聊天已接通提醒、查询、事项和通用任务的受控工具，并回传真实编号。
 
 ## 界面与导航
+
+总览标题旁的小条目分别显示 WorkBuddy Manager 国内版、国际版剩余积分，点击打开 Manager。工作台后端通过 `manager-readonly.key` 中的专用只读管理令牌访问本机 17864，不向浏览器返回令牌或账号资料。该凭据与模型调用用的 `manager.key` 分开，均不入 Git、不可经文件页读取。
+
+积分按已启用且由 Manager 管理本地账号的账号组合并，按 Manager 账号的 `realm` 字段区分国内版（cn）与国际版（global），同一版本内按 UID 去重；归属不明时明确显示“未分类”，不会猜测为国内版。后台最多每 60 秒查询一次，调用 Manager 的 `refresh-credits?force=false` 复用其积分缓存；总览页面不等待查询完成，切换页面或隐藏标签页后停止轮询。悬停可查看账号数与余额查询时间。部分失败标明“部分”，某一版本查询失败时单独保留该版本的上次余额并标明“上次记录”，未知值不会补成 0。实现与验证见 `app/manager_credits.py`、`static/manager-credits.*`、`tests/test_manager_credits.py`。
 
 左栏常驻「聊天、事项、任务、记录、总览」五个入口。「聊天」页顶部切换小鱼、白龙和大小姐；「事项」包含事项与时间线；「任务」切换定时任务与 AI 任务；「记录」切换聊天记录、执行记录和事项检查记录，聊天记录通过来源选择 Codex / Claude。返回某个分区时保留当前标签页中上次查看的页面，原有地址、历史会话及执行详情链接继续可用。
 
 WorkBuddy Manager 与设置收在左栏底部的「工具与设置」，按需展开。WorkBuddy Manager 标有外链图标并在新标签页打开；窄栏下名称省略时可悬停查看全名。「事项检查记录」与「执行记录」分别查看事项检查结果和任务执行过程。
 
 各页使用 `workspace.css` 统一表单、搜索焦点、面板、标题和间距；页面专用布局保留在各自样式中。桌面左栏可拖动右边缘调宽，支持方向键、Home/End，双击边缘恢复默认宽度；关闭按钮或顶部菜单可收起／展开。宽度和收起状态只保存在当前浏览器。手机仍使用可关闭的抽屉导航，不继承桌面的收起行为。导航交互由独立 `navigation.js` 维护。
+
+## 聊天中的交互页面与地图
+
+小鱼、白龙、大小姐的回复及聊天记录支持持久 HTML 展示：助手返回工作台 `/artifacts/<32位编号>` 链接后，网页自动嵌入交互页面，支持展开、新窗口查看与历史恢复。Markdown 的脚本/iframe 白名单仍保持关闭；只有工作台登记的展示才能嵌入。正文通过 iframe sandbox 和独立 CSP 隔离，无同源权限，不能读取工作台 DOM、Cookie 或调用工作台接口。链接沿用工作台登录，不包含访问令牌。
+
+仓库 `skills/dafeiyu-display/` 提供地图与通用 HTML 展示 skill，可链接到 Codex/Claude 的 skills 目录自动发现。小鱼直接提供 `amap_search_map`、`amap_query`、`create_map_view`、`create_html_view` 工具。地点地图包含标记与列表联动、关键词筛选、分组、路线切换、数据来源及查询时间；手机使用上下布局。高德搜索缺少坐标时自动补查地点详情，失败的地点不会使用猜测坐标。
+
+模型可在空间关系、多候选比较、交通方式或行程顺序用页面更清楚时主动展示，无需用户点名 skill；简单短答不强制生成页面。地图 `scene` 支持 `place`（单点详情）、`explore`（中心与周边、候选排序及对比）、`route`（明确起终点、多目的地筛选）、`itinerary`（日期及有序站点），默认 `auto` 推断。可保留营业时间、评分、照片、参考消费等详情，额外字段用 `details`，天气用 `weather`。数据校验在 `app/map_schema.py`，旧记录读取时补齐默认结构。路线用 origin_id/destination_id 引用地点，行程用 days.stops 引用，禁止悬空或含糊关联。
+
+手机地图使用紧凑概览与自然纵向滚动，按钮至少 44 px；交通方式选中后突出显示其用时和距离，分段详情按需展开，不占固定小面板。地图和照片可点击放大，聊天内通过校验 iframe 消息来源的弹层协议在整个工作台窗口展示；手机嵌入高度按实际内容调整。地点对比隐藏完全缺失的列。工具栏“高德打开”使用官方 URI API，按当前地点或交通方式构造跳转，手机尝试调起客户端。MCP 并非高德 App 的全量数据接口；没有返回的字段或道路折线不补造。
+
+cc-connect 飞书入口当前保留展示链接，尚未把页面生成截图交给图片/卡片出口，也未接入本工作台域名的链接预览回调。飞书支持图片卡片及[链接预览](https://open.feishu.cn/document/development-link-preview/link-preview-development-guide?lang=zh-CN)；需要额外接预览生成或 URL 规则与回调，并不是把交互 HTML 直接塞进消息。页面仍沿用登录保护，不为预览公开私有内容。
+
+在忽略的 `workbench/map-config.json` 配置 `mcp_url`（高德 HTTPS `/mcp` 地址）与 `js_key`（可加载动态地图的 Key），也可通过 `DAFEIYU_AMAP_MCP_URL`、`DAFEIYU_AMAP_JS_KEY` 覆盖。地图配置和 `chat-artifacts/` 不入 Git；备份展示时保留后者。读取页面时才加载地图配置，展示数据文件不保存 Key。底图加载失败时仍保留地点列表与高德查看链接。
+
+CLI 示例（不启动服务，不访问事项数据库）：
+
+```bash
+python3 workbench/chat_artifact.py search-map --keywords '博物馆' --city '杭州' --limit 6
+python3 workbench/chat_artifact.py create-map --input map.json
+python3 workbench/chat_artifact.py create-html --input page.json
+```
+
+Windows 使用对应 Python 执行同一脚本。测试使用 `--base 临时目录` 隔离展示与配置；`query --tool 工具名 --arguments JSON --output 文件` 可保存高德完整路线数据，避免模型文本预算截断路径。
+
+## 白龙、大小姐的图示与数据图表
+
+白龙、大小姐的回复正文、卡片正文及 Codex / Claude 聊天历史支持 `mermaid` 和 `dafeiyu-chart` 代码块，在原位置直接显示图示与图表。Mermaid 支持流程、时序、类、状态及思维导图；数据图表支持柱状、条形、折线、面积、堆叠、饼图和环形图，提供展开、数据表、PNG/SVG 或 JSON 下载。代码示例中的嵌套围栏不触发绘图，未闭合块等待完整内容。小鱼不接入本轮新增绘图，原有地图和 HTML 展示保留。
+
+聊天回复在气泡内部右下角、历史记录在正文底部提供复制按钮，复制完整原文（包括代码和展示链接）；剪贴板接口不可用时尝试兼容复制，失败可重试。Mermaid 共用查看器提供缩放比例、放大/缩小、适应窗口、恢复 100% 与拖动；点击图后可滚轮缩放，也支持 Ctrl + 滚轮、键盘和手机双指缩放。未聚焦图示时保留普通页面滚动。展开和独立窗口在沙箱内部适配可用高度，历史图示也使用同一查看器。
+
+图表由应用校验的 JSON 数据驱动，不执行模型生成的 ECharts option 或 JavaScript。详细格式和使用规则见 [`skills/dafeiyu-display/references/charts.md`](../skills/dafeiyu-display/references/charts.md)。白龙、大小姐通过共享 Skill 主动选择展示，无需用户手动触发。已有高德数据链路、四种场景、地图/照片放大和旧展示链接继续使用；追加正文通过原位更新保留地图 iframe 和选中地点。
+
+需要独立链接或飞书打开时，使用 `python3 workbench/chat_artifact.py create-diagram --input diagram.json` / `create-chart --input chart.json`；输入分别为 `{"title":"标题","diagram":"Mermaid源码"}`、`{"title":"标题","chart":{图表对象}}`，回复原样附真实返回的 markdown。旧 `create-map`、`search-map`、`create-html` 接口不变。飞书当前展示可打开的链接，尚未转换为飞书原生图表或自动发送预览图片。
+
+图示/图表在应用提供的自包含沙箱页面运行，与地图使用不同 CSP，无工作台同源权限和网络权限，主页面安全策略不放宽。固定版本的开源绘图库随 `static/vendor/` 提供，文字聊天不下载绘图库；生产无需 npm 或外部 CDN。重建方式和许可证见 [`static/vendor/README.md`](static/vendor/README.md)。
+
+验证：`python3 -m unittest discover -s workbench/tests -p 'test_chat_visuals.py' -v`；真实浏览器回归运行 `node workbench/tests/chat_visuals_ui.cjs`，可指定 `PLAYWRIGHT_MODULE` / `CHROME_PATH`。服务及展示数据位于临时目录，不使用正式事项数据库；原地图回归继续运行 `chat_artifacts_ui.cjs`。
+
+## 飞书文本箱
+
+聊天页「文本箱」对应独立飞书机器人的私聊。手机和网页都可以输入或粘贴文字，网页在该页面可见时每 3 秒读取最近 50 条飞书消息；两端可查看原文，网页可一键复制。文字按纯文本展示，发送与复制保留空行、缩进及首尾空白，`/new` 等内容也只作为文字；不接入模型或 cc-connect 会话，不提供任务、会话切换或图片上传。网页发送文字上限 120 KB（UTF-8），通过标准输入传给飞书 CLI，避免 Windows 命令行长度限制。关闭页面或电脑离线不会清除飞书记录，重新打开后读取最近消息。网页使用小鱼信封专用头像；飞书侧头像需通过应用信息修改权限上传、配置并发布后生效。
+
+私聊编号保存在忽略且受文件浏览器保护的 `input-secrets/text-inbox/chat.json`，只有有效配置时显示入口。网页沿用已有工作台登录，历史读取使用现有 lark-cli 用户授权；新机器人的独立 CLI 配置和加密凭据留在同目录，不改动已有机器人配置。测试：`test_agent_chat.py` 中的文本箱单元与 HTTP 检查，以及 `node tests/inbox_ui.cjs`（`PLAYWRIGHT_MODULE` / `CHROME_PATH`），覆盖长文字原文复制、自动同步、手机布局和拒绝 AI 会话操作。
+
+正式 Windows Python 3.10 的 HTTP 监听连接队列显式设为 128，避免固定域名通过 HTTP/2 同时加载脚本、样式和头像时触发默认 5 项队列的连接拒绝。`test_parallel_chat_assets_load_without_refused_connections` 使用临时数据库验证 32 个同时到达的资源请求。
 
 ## Codex / Claude 聊天记录
 
@@ -43,7 +113,11 @@ cc-connect 是自己维护的版本，源码在 `F:\cc-connect`（含折叠执�
 
 当前范围是可读取的本地 Codex / Claude Code 会话与小鱼历史；Claude 普通 Chat、未接入的云端聊天不包含在内。页面是只读浏览，不会自动恢复会话或执行历史中的命令。
 
-检查待办（原“每日开放事项检查”）也通过此模块采集对话：执行时先同步刷新索引，两个模块使用同一时间窗，按每条消息原始时间筛选最近 `lookback_hours`（默认 48 小时），不再使用旧的固定目录或关键词硬过滤。每个模块的分析文本预算为 14000 字符，优先用户进展反馈与待办，再考虑其他用户消息和助手回复，系统配置讨论靠后，自动审批转录不作为用户反馈；记录 `window_start/end`、`indexed_at`、各来源状态、纳入/遗漏/截短消息数量。来源缺失时缓存会明确标注，不能把它当作完整实时记录。`export_codex.py` / `export_claude.py` 仅保留兼容用途，定时扫描不再调用。
+检查待办通过统一输入模块读取用户选择的来源，聊天来源复用本模块的消息索引，并按来源 ID、文件规则和原消息时间筛选。索引刷新支持局部范围，不清理其他来源；聊天浏览和检查待办分别管理读取范围。来源失败、遗漏和截短信息随每轮材料保存。
+
+### 本地独立窗口（Bridge）
+
+大小姐页面通过固定展开的侧边标签切换手机同步主通道和本地窗口：主入口置顶、不可关闭，本地窗口逐个列在下面，「＋」先打开浏览器空白页，首次发送时才创建会话；「×」只关闭页面，记录保留且可重新打开，所有页面共用全屏。窗口控件复用原有侧栏及全屏留白，保留原版正文展示空间。每次显示一个页面；右侧操作统一放入「窗口设置」，另支持固定编号、改名、独立草稿和网页审批。执行通过独立 cc-connect 项目及 session key，并行不占用手机同步主通道。结果默认不推送，可手动或自动发到现有小鱼通知卡片；同一回合幂等。关闭特性后恢复原助手列表。窗口共用项目文件，断线不自动重复发送。运行、回滚与验收见 [本地窗口第一版](docs/local-windows-v1.md)。
 
 ## AI 持续执行：逐轮评判与轮次上限
 
@@ -108,6 +182,9 @@ python runner.py --apply          # 正式执行：更新事项台账、校验�
 
 模型只输出候选事项。Python 校验时区、静默时段、提前量、排程窗口、
 每轮/每天上限和重复记录，然后通过现有飞书适配器创建日历提醒。
+证据按条核对：缺少原始线索的候选、没有逐字用户原话及对应消息时间的状态更新会被拦截，
+不影响其他有效条目继续处理；检查结果保留拦截原因，不把拦截描述为“没有事项”。
+本轮出现证据拦截时，未单独附带证据的后续安排与即时通知暂不执行。自动会话摘要只作参考，不能冒充用户新反馈。
 任务或日历查询失败时，本轮只分析、不创建新提醒；错误记录为部分失败。
 飞书创建结果不确定时记录为“结果待核对”，不会自动重复创建。
 没有平台回执，因此不追踪送达或已读；“已安排”仅表示确认创建成功。
@@ -264,3 +341,20 @@ AI 任务默认在每轮执行结束后调用独立评判者。执行者继续�
 回归：`python -m unittest tests.test_agent_judge tests.test_agent_judge_http -v` 使用临时数据与模拟模型；`node tests/agent_judge_ui.cjs` 使用拦截接口的浏览器数据，可设置 `PLAYWRIGHT_MODULE` 和 `CHROME_PATH`。
 
 连接体检：设置页的「连接体检」（`GET /api/links`）一次检查 Claude Code 程序、17864 模型网关、17897 WSL 出网中转和 WSL 是否运行，只读，不会启动任何服务。Claude Code 依次从环境变量 `CLAUDE_CODE_PATH`、PATH、桌面版目录（`%LOCALAPPDATA%\Claude-3p\claude-code`、`%APPDATA%\Claude\claude-code`，兼容 `<版本>/<哈希>/claude.exe`）查找。Windows 调用 WSL 统一走 `core/wsl.py`，发行版和用户名由 `REMINDER_WSL_DISTRO` / `REMINDER_WSL_USER` 配置。
+
+
+## 检查待办的资料来源
+
+完整历史统一位于「记录 → 检查记录」，可筛选异常、正式检查和预览并查看详情。「事项 → 检查待办」仅保留当前状态、最近一轮读取摘要、资料来源与检查设置，并提供查看检查记录的入口。
+
+「事项 → 检查待办」支持本地文件、外部网络、内部数据三类来源。添加来源后可预览、选择读取范围和用途，设置长期或限时使用；“仅本次读取”不会登记为永久扫描来源。普通定时任务的接口与表单不增加来源字段。
+
+- 本地支持单文件/目录、包含与排除规则、Codex/Claude/小鱼原生记录、文本/Markdown、JSON/JSONL、CSV 和记忆文档。聊天按原消息时间读取，文档时间窗口按文件修改时间；目录默认跳过版本库、依赖和凭据目录，可在高级设置调整排除规则。混合目录的聊天文件仍采用聊天解析；无法识别的格式明确报告限制。
+- 外部支持通用只读 IMAP、飞书电子表格/多维表格/文档/任务/日历，以及已有的公开网页和搜索能力。结构化来源支持按字段筛选；原招聘表的活跃状态规则作为可编辑来源条件保存。账号授权与具体资源选择分开；飞书复用本机 lark-cli/MCP 登录。PDF/Word 和未知聊天导出格式未接入专用解析器时不视为已支持。
+- 内部事项、用户进展和已安排提醒作为必需参考状态，以结构化快照读取；对话、记忆、AI 与查询执行结果可单独启用。任务完成状态不等于用户事项完成。
+
+来源规则保存在 input_sources/input_versions，本机位置和连接分别保存在 input_bindings/input_connections。导出配置只包含来源规则，不包含路径绑定或授权信息；导入后本地/外部来源进入待连接状态。更换电脑、目录或账号后重新绑定并预览。Windows 邮箱凭据使用当前用户 DPAPI 加密，非 Windows 开发环境使用仅当前用户可读的本机文件；凭据与可重建缓存均不进入 Git。
+
+每轮统一保存 InputBundle、读取范围、失败/遗漏和实际进入分析的证据片段。模型候选和状态更新须引用本轮 evidence_id；自动完成/取消须有可确认的原始用户消息和时间。来源采集与创建提醒前的目标核对分开执行。聊天预览从现有索引复制临时视图并增量整理，不推进正式聊天索引位置、不更新事项、不发通知。
+
+实现入口：`reminder_core/inputs/`、`app/input_routes.py`、`static/inspection-inputs.js`。API 文档为 [inspection-inputs.openapi.json](docs/inspection-inputs.openapi.json)。首次正式使用会按现有配置预填来源，本机连接无需把凭据写入导出文件。

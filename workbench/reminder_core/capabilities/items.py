@@ -9,4 +9,7 @@ def update(ctx, args):
         "evidence": args.get("evidence") or "通过能力层更新",
         "source": args.get("source") or "capability",
     }
+    for key in ("notify_at", "not_before", "deadline"):
+        if args.get(key):
+            body[key] = args[key]
     return record_progress(ctx.store, body, apply=True, origin="capability")

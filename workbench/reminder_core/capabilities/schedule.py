@@ -19,3 +19,11 @@ def delete_schedule(ctx, args):
     if not ctx.repository.delete_schedule(args["id"]):
         raise ValueError("没有这个定时计划")
     return {"deleted": True, "id": args["id"]}
+
+
+def create_daily(ctx, args):
+    return ctx.repository.create_daily_schedule(args["title"], args["text"], args["times"])
+
+
+def update_daily(ctx, args):
+    return ctx.repository.update_schedule_times(args["id"], args["times"], create=False)

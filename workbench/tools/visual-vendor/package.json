@@ -1,0 +1,12 @@
+{
+  "dependencies": {
+    "echarts": "6.1.0",
+    "esbuild": "0.25.12",
+    "mermaid": "12.3.0"
+  },
+  "name": "dafeiyu-visual-vendor",
+  "private": true,
+  "scripts": {
+    "build": "node build.mjs"
+  }
+}

@@ -5,7 +5,7 @@ import urllib.parse
 
 
 ASSET_LINK = re.compile(r'((?:src|href)="/)([A-Za-z0-9_.-]+)(")')
-ASSET_SUFFIXES = {'.js', '.css', '.png', '.svg', '.ico'}
+ASSET_SUFFIXES = {'.js', '.mjs', '.css', '.png', '.svg', '.ico'}
 
 
 def version(body):

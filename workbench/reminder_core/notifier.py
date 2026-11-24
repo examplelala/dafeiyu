@@ -91,9 +91,14 @@ class NotificationDispatcher:
                         key = legacy['dedup_key']
                     db.execute('UPDATE work_notifications SET recipient=? WHERE id=? AND recipient IS NULL', (recipient, row['legacy_id']))
             metadata = {k: row.get(k, '') for k in ('kind', 'title', 'task_id', 'run_id', 'source', 'url')}
+            try:
+                extra = json.loads(row.get('metadata') or '{}')
+            except (ValueError, TypeError):
+                extra = {}
+            metadata.update(extra)
             metadata['created_at'] = row.get('message_created_at', '')
             if row['kind'] == 'direct':
-                metadata['card_type'] = 'feedback'  # An explicit outgoing note is not native daily chat.
+                metadata.setdefault('card_type', 'feedback')  # An explicit outgoing note is not native daily chat.
             if row['run_id'].startswith('auto:'):
                 metadata['card_type'] = 'task'
             elif row['run_id'].startswith('work:') and row['kind'] != 'reminder':

@@ -1,4 +1,7 @@
 """HTTP routes. Auth, sockets and framing belong to serve.py, not here."""
+import base64
+import binascii
+import re
 import threading
 import urllib.parse
 from core.contracts import InvocationContext
@@ -12,10 +15,11 @@ from reminder_core.model_fallback import ModelFallback
 from reminder_core.dashboard import execution_metrics
 from reminder_core.timeline import build as build_timeline
 from reminder_core import capabilities as caps
-from .pages import LOGIN_PAGE
+from .pages import LOGIN_PAGE, login_page, local_window_destination
 from .assets import serve_asset, version_links
 from .state import page_state
 from . import agent_chat, agent_avatars, agent_events
+from .chat_artifacts import ArtifactStore, CONTENT_CSP, VISUAL_CSP, standalone, visual_document
 
 
 PET_ANIMATIONS = (BASE.parent / 'companion' / 'runtime' / 'node_modules'
@@ -79,10 +83,53 @@ def capability_context(server):
 
 
 def get(handler, path):
+    if path == "/api/local-windows" or path.startswith("/api/local-windows/"):
+        from .local_window_routes import handle
+        return handle(handler, path)
+    if path == '/api/manager/credits':
+        return handler.reply(200, handler.server.manager_credits.snapshot())
+    if path == '/file-pdf':
+        body = version_links((BASE / 'static' / 'file-pdf.html').read_text(encoding='utf-8'), BASE / 'static')
+        csp = ("default-src 'none'; script-src 'self'; worker-src 'self'; connect-src 'self'; "
+               "style-src 'self'; img-src 'self' blob: data:; font-src 'self' blob: data:; "
+               "frame-ancestors 'self'; base-uri 'none'; form-action 'none'")
+        return handler.reply(200, body.encode(), 'text/html; charset=utf-8',
+                             headers={'Content-Security-Policy': csp, 'Referrer-Policy': 'no-referrer'})
+    pdf_asset = re.fullmatch(r'/vendor/pdfjs-6\.5\.438/(pdf(?:\.worker)?\.min\.mjs|(?:cmaps|standard_fonts)/[A-Za-z0-9_.-]+)', path)
+    if pdf_asset:
+        asset = BASE / 'static' / 'vendor' / 'pdfjs-6.5.438' / pdf_asset[1]
+        if not asset.is_file():
+            return handler.reply(404, {'error': '预览资源不存在'})
+        mime = 'application/javascript; charset=utf-8' if asset.suffix == '.mjs' else 'application/octet-stream'
+        return serve_asset(handler, asset, mime)
+    if path.startswith('/api/files/'):
+        from .file_routes import handle
+        return handle(handler, path)
+    if path.startswith('/api/inspection/'):
+        from .input_routes import handle
+        return handle(handler, path)
+    if path in ('/visual-preview/diagram', '/visual-preview/chart'):
+        return handler.reply(200, visual_document(path.rsplit('/', 1)[-1]).encode(), 'text/html; charset=utf-8',
+            headers={'Content-Security-Policy': VISUAL_CSP, 'Referrer-Policy': 'no-referrer'})
+    artifact = re.fullmatch(r'/(api/chat-artifacts|artifacts)/([a-f0-9]{32})(/content)?', path)
+    if artifact:
+        store = ArtifactStore(handler.server.store.path.parent)
+        item = store.read(artifact[2])
+        if item is None:
+            return handler.reply(404, {'error': '展示不存在或已被移除'})
+        if artifact[1] == 'api/chat-artifacts':
+            if artifact[3]:
+                return handler.reply(404, {'error': '接口不存在'})
+            return handler.reply(200, store.receipt(item))
+        if artifact[3]:
+            return handler.reply(200, store.content(item).encode(), 'text/html; charset=utf-8',
+                headers={'Content-Security-Policy': VISUAL_CSP if item['kind'] in ('diagram', 'chart') else CONTENT_CSP, 'Referrer-Policy': 'no-referrer'})
+        return handler.reply(200, standalone(item).encode(), 'text/html; charset=utf-8')
     if path == "/login":
+        identity=urllib.parse.parse_qs(urllib.parse.urlsplit(handler.path).query).get('window',[''])[0]
         if handler.authenticated():
-            return handler.redirect("/")
-        return handler.reply(200, LOGIN_PAGE.replace("{{ERROR}}", "").encode(), "text/html; charset=utf-8")
+            return handler.redirect(local_window_destination(identity))
+        return handler.reply(200, login_page(window_id=identity).encode(), "text/html; charset=utf-8")
     if path in ('/api/fish/state','/api/fish/history'):
         try:return handler.reply(200, fish_request(path.rsplit('/',1)[-1], service=handler.server.fish_service()))
         except RuntimeError as exc:return handler.reply(503, {'error':str(exc)})
@@ -91,22 +138,37 @@ def get(handler, path):
         # Agent chats use the same owner login as the rest of the workbench.
         parts = path[len('/api/agents'):].strip('/').split('/')
         if not parts or parts == ['']:
-            return handler.reply(200, {'agents': agent_chat.list_agents()})
+            return handler.reply(200, {'agents': agent_chat.list_agents(hide_bailong=handler.server.local_windows().enabled), 'features': {'local_windows': handler.server.local_windows().enabled}})
         try:
             if len(parts) == 2 and parts[1] == 'avatar':
-                body, content_type = agent_avatars.avatar(agent_chat.agent(parts[0])['project'])
+                info = agent_chat.agent(parts[0])
+                if info.get('text_only'):
+                    return handler.reply(404, {'error': '文本箱没有助手头像'})
+                body, content_type = agent_avatars.avatar(info['project'])
                 return handler.reply(200, body, content_type,
                     headers={'Cache-Control': 'private, max-age=3600'})
+            if len(parts) == 4 and parts[1] == 'images':
+                agent_chat.agent(parts[0])
+                try:
+                    body, content_type = agent_chat.image(parts[0], parts[2], parts[3])
+                except ValueError as exc:
+                    return handler.reply(400, {'error': str(exc)})
+                # Image keys are immutable, so repeat views come from the browser cache.
+                return handler.reply(200, body, content_type,
+                    headers={'Cache-Control': 'private, max-age=31536000, immutable'})
             if len(parts) == 2 and parts[1] == 'state':
                 return handler.reply(200, agent_chat.state(parts[0], title_lookup=handler.server.application.history.native_names))
             if len(parts) == 2 and parts[1] == 'events':
-                agent_chat.agent(parts[0])
+                if agent_chat.agent(parts[0]).get('text_only'):
+                    return handler.reply(404, {'error': '文本箱使用飞书历史同步'})
                 return agent_events.stream(handler, parts[0], handler.server.agent_events())
             if len(parts) == 2 and parts[1] == 'messages':
                 params = urllib.parse.parse_qs(urllib.parse.urlsplit(handler.path).query)
                 try: limit = int(params.get('limit', ['50'])[0])
                 except ValueError: limit = 50
                 data = agent_chat.messages(parts[0], limit=limit)
+                if agent_chat.agent(parts[0]).get('text_only'):
+                    return handler.reply(200, data | {'cursor': 0})
                 return handler.reply(200, data | handler.server.agent_events().snapshot(parts[0], data['messages']))
         except ValueError:
             return handler.reply(404, {'error': '未知的助手'})
@@ -205,9 +267,24 @@ def get(handler, path):
     if path.startswith("/pet-hd/"):
         return serve_animation(handler, path, "/pet-hd/", PET_HD_ANIMATIONS)
     files = {"/": ("index.html", "text/html; charset=utf-8"),
+             "/files": ("index.html", "text/html; charset=utf-8"),
+             "/files.js": ("files.js", "application/javascript; charset=utf-8"),
+             "/files.css": ("files.css", "text/css; charset=utf-8"),
+             "/manager-credits.js": ("manager-credits.js", "application/javascript; charset=utf-8"),
+             "/manager-credits.css": ("manager-credits.css", "text/css; charset=utf-8"),
+             "/file-pdf.css": ("file-pdf.css", "text/css; charset=utf-8"),
+             "/file-pdf.mjs": ("file-pdf.mjs", "application/javascript; charset=utf-8"),
+             "/chat-markdown.js": ("chat-markdown.js", "application/javascript; charset=utf-8"),
+             "/chat-visuals.js": ("chat-visuals.js", "application/javascript; charset=utf-8"),
+             "/chat-visuals.css": ("chat-visuals.css", "text/css; charset=utf-8"),
+             "/chat-artifacts.js": ("chat-artifacts.js", "application/javascript; charset=utf-8"),
+             "/chat-artifacts.css": ("chat-artifacts.css", "text/css; charset=utf-8"),
              "/app.js": ("app.js", "application/javascript; charset=utf-8"),
+             "/inspection-inputs.js": ("inspection-inputs.js", "application/javascript; charset=utf-8"),
+             "/inspection-inputs.css": ("inspection-inputs.css", "text/css; charset=utf-8"),
              "/navigation.js": ("navigation.js", "application/javascript; charset=utf-8"),
              "/workspace.css": ("workspace.css", "text/css; charset=utf-8"),
+             "/focus.css": ("focus.css", "text/css; charset=utf-8"),
              "/execution.js": ("execution.js", "application/javascript; charset=utf-8"),
              "/execution.css": ("execution.css", "text/css; charset=utf-8"),
              "/timeline.js": ("timeline.js", "application/javascript; charset=utf-8"),
@@ -219,8 +296,9 @@ def get(handler, path):
              "/theme.css": ("theme.css", "text/css; charset=utf-8"),
              "/dashboard.css": ("dashboard.css", "text/css; charset=utf-8"),
              "/brand.svg": ("brand.svg", "image/svg+xml"),
-             "/focus.css": ("focus.css", "text/css; charset=utf-8"),
              "/brand.png": ("brand.png", "image/png"),
+             "/inbox-avatar.png": ("inbox-avatar.png", "image/png"),
+             "/inbox-avatar.svg": ("inbox-avatar.svg", "image/svg+xml"),
              "/tank": ("tank.html", "text/html; charset=utf-8"),
              "/tank.css": ("tank.css", "text/css; charset=utf-8"),
              "/tank.js": ("tank.js", "application/javascript; charset=utf-8"),
@@ -229,6 +307,8 @@ def get(handler, path):
              "/fish.js": ("fish.js", "application/javascript; charset=utf-8"),
              "/fish.css": ("fish.css", "text/css; charset=utf-8"),
              "/fish-entry.js": ("fish-entry.js", "application/javascript; charset=utf-8"),
+             "/local-windows.js": ("local-windows.js", "application/javascript; charset=utf-8"),
+             "/local-windows.css": ("local-windows.css", "text/css; charset=utf-8"),
              "/agent-chat.js": ("agent-chat.js", "application/javascript; charset=utf-8"),
              "/agent-chat.css": ("agent-chat.css", "text/css; charset=utf-8")}
     if path not in files:
@@ -243,6 +323,15 @@ def get(handler, path):
 
 
 def post(handler, path, body):
+    if path == "/api/local-windows" or path.startswith("/api/local-windows/"):
+        from .local_window_routes import handle
+        return handle(handler, path, body)
+    if path.startswith('/api/files/'):
+        from .file_routes import handle
+        return handle(handler, path, body)
+    if path.startswith('/api/inspection/'):
+        from .input_routes import handle
+        return handle(handler, path, body)
     if path == '/api/auto/answer':
         if set(body) != {'task_id', 'question_id', 'text', 'request_key'} or any(not isinstance(body[k], str) or not body[k] for k in body):
             raise ValueError('请提供任务、问题、回答和请求标识')
@@ -288,10 +377,20 @@ def post(handler, path, body):
             agent_chat.agent(agent_id)
         except ValueError:
             return handler.reply(404, {'error': '未知的助手'})
-        if set(body) != {'text'} or not isinstance(body.get('text'), str) or not body['text'].strip():
+        if not set(body) or not set(body) <= {'text', 'images'} or not isinstance(body.get('text'), str):
+            raise ValueError('请提供消息内容 text')
+        images = body.get('images')
+        if images is not None:
+            if not isinstance(images, list) or not all(isinstance(item, str) for item in images):
+                raise ValueError('images 必须是 base64 图片列表')
+            try:
+                images = [base64.b64decode(item, validate=True) for item in images]
+            except (ValueError, binascii.Error):
+                raise ValueError('图片数据无法解析') from None
+        if not body['text'].strip() and not images:
             raise ValueError('请提供消息内容 text')
         try:
-            return handler.reply(200, agent_chat.send(agent_id, body['text']))
+            return handler.reply(200, agent_chat.send(agent_id, body['text'], images=images))
         except RuntimeError as exc:
             return handler.reply(503, {'error': str(exc)})
     if path.startswith('/api/fish/'):

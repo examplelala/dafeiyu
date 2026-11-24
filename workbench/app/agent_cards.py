@@ -10,6 +10,7 @@ import datetime as dt
 import html
 import json
 import re
+from urllib.parse import quote, urlsplit
 
 # Button labels that cc-connect accepts as chat replies for permission prompts.
 REPLYABLE = {'允许', '拒绝', '允许所有'}
@@ -27,6 +28,23 @@ def _code_span(content):
     return fence + _esc(content) + fence
 
 
+def _link(prop):
+    target = prop.get('url')
+    target = target.get('url') if isinstance(target, dict) else target
+    target = str(target or '').strip()
+    label = _esc(prop.get('content') or target).replace('\\', '\\\\').replace('[', '\\[').replace(']', '\\]')
+    try:
+        valid = urlsplit(target).scheme.lower() in ('http', 'https', 'mailto')
+    except ValueError:
+        valid = False
+    if not valid:
+        return label
+    # Angle destinations preserve URLs containing parentheses. Escape markup,
+    # whitespace and control characters before passing through Markdown.
+    target = quote(target, safe="/:#?&=@[]!$'()*+,;%-._~")
+    return '[' + label + '](<' + target + '>)'
+
+
 def _inline(elements):
     """Render inline children (plain_text / code_span / br) to one markdown string."""
     parts = []
@@ -39,6 +57,8 @@ def _inline(elements):
             parts.append('\n')
         elif tag == 'code_span':
             parts.append(_code_span(prop.get('content')))
+        elif tag == 'link':
+            parts.append(_link(prop))
         elif tag == 'plain_text':
             text = _esc(prop.get('content'))
             attrs = ((prop.get('textStyle') or {}).get('attributes')) or []
@@ -268,10 +288,32 @@ def normalize_message(item):
             post = json.loads(content)
             post = post if 'content' in post else next(iter(post.values()), {})
             lines = [''.join(str(el.get('text') or el.get('content') or '') for el in line if isinstance(el, dict)) for line in post.get('content', [])]
-            row['card'] = {'title': str(post.get('title') or ''), 'markdown': '\n'.join(lines), 'buttons': []}
+            images = [str(el['image_key']) for line in post.get('content', []) for el in line
+                      if isinstance(el, dict) and el.get('tag') == 'img' and el.get('image_key')]
+            text = '\n'.join(lines).strip('\n')
+            if images and row['sender'] == 'user' and not post.get('title'):
+                # A photo with a caption the user sent from the web or Feishu.
+                row['type'] = 'text'
+                row['text'] = text
+            else:
+                row['card'] = {'title': str(post.get('title') or ''), 'markdown': text, 'buttons': []}
+            if images:
+                row['images'] = images
         except (TypeError, ValueError, AttributeError):
             row['type'] = 'unsupported'
             row['text'] = '该消息请在飞书中查看'
+    elif msg_type == 'image':
+        row['type'] = 'text'
+        row['text'] = ''
+        try:
+            key = json.loads(content).get('image_key')
+        except (TypeError, ValueError, AttributeError):
+            key = None
+        if key:
+            row['images'] = [str(key)]
+        else:
+            row['type'] = 'unsupported'
+            row['text'] = '图片请到飞书中查看'
     elif msg_type == 'interactive':
         row['type'] = 'card'
         row['card'] = normalize_card(content)

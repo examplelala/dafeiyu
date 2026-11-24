@@ -35,6 +35,11 @@ USER_OPEN_ID = "ou_8a27593537ddebfca1e83b65cacaf124"
 CALENDAR_ID = "feishu.cn_mt3VltgmQK8cOccd4MRHhf@group.calendar.feishu.cn"
 TZ = datetime.timezone(datetime.timedelta(hours=8))
 ACTIVE = {"待补充", "面试中", "资料评审中", "已投递"}
+JOB_FIELDS = ("serial", "company", "type", "batch", "city", "position", "submitted_at",
+              "first_at", "first_result", "second_at", "second_result",
+              "third_at", "third_result", "offer", "status", "note")
+JOB_STATUSES = ("已投递", "笔试已答", "面试中", "资料评审中", "已挂", "简历挂",
+                "无进展记录", "待补充", "已获 Offer")
 
 
 def wsl(cmd, timeout=180, input_text=None):
@@ -51,8 +56,8 @@ def wsl(cmd, timeout=180, input_text=None):
     )
 
 
-def run_json(cmd, timeout=180):
-    proc = wsl(cmd, timeout)
+def run_json(cmd, timeout=180, input_text=None):
+    proc = wsl(cmd, timeout, input_text)
     out = (proc.stdout or "").strip()
     try:
         return json.loads(out), proc
@@ -126,6 +131,117 @@ def compact_tasks(raw):
         print("无未完成任务")
 
 
+def parse_annotated(raw):
+    """Rows of an annotated CSV, each with its real 1-based sheet row number."""
+    parts = re.split(r"(?m)^\[row=(\d+)\]\s?", raw)
+    rows = []
+    for index in range(1, len(parts), 2):
+        try:
+            cells = next(csv.reader(io.StringIO(parts[index + 1])), [])
+        except csv.Error:
+            cells = []
+        rows.append({"row": int(parts[index]),
+                     "cells": [str(cell or "").strip() for cell in cells]})
+    return rows
+
+
+def job_rows(raw):
+    """Normalize the job tracker into readable records that keep real row numbers."""
+    result = []
+    for item in parse_annotated(raw):
+        cells = item["cells"] + [""] * max(0, len(JOB_FIELDS) - len(item["cells"]))
+        row = {"row": item["row"]}
+        row.update({field: cells[index] for index, field in enumerate(JOB_FIELDS)})
+        result.append(row)
+    return result
+
+
+def sheet_json(shortcut, flags="", input_text=None, timeout=120):
+    command = ("lark-cli sheets " + shortcut
+               + " --spreadsheet-token " + SPREADSHEET
+               + " --as user " + flags + " --json")
+    data, proc = run_json(command, timeout, input_text)
+    if proc.returncode:
+        raise RuntimeError((proc.stderr or "").strip()[-800:] or "飞书表格操作失败")
+    if not data.get("ok"):
+        raise RuntimeError("飞书表格操作失败：" + json.dumps(data.get("error"), ensure_ascii=False))
+    return data
+
+
+def tracker_raw():
+    data = sheet_json("+csv-get", "--sheet-id " + SHEET)
+    raw = (data.get("data") or {}).get("annotated_csv")
+    if not isinstance(raw, str):
+        raise RuntimeError("飞书表格响应缺少 annotated_csv")
+    return raw
+
+
+def tracker_rows(company="", status="", limit=60):
+    rows = job_rows(tracker_raw())
+    needle = str(company or "").strip().casefold()
+    wanted = str(status or "").strip()
+    selected = [row for row in rows
+                if (row["company"] or row["position"]) and row["serial"] != "序号"
+                and (not needle or needle in (row["company"] + " " + row["position"]).casefold())
+                and (not wanted or row["status"] == wanted)]
+    return selected[:max(1, min(int(limit or 60), 60))]
+
+
+def set_cells(writes):
+    """Write only the named cells: writes is [{'range': 'O12', 'values': [...]}]."""
+    items = []
+    for item in writes:
+        values = [str(value) for value in item["values"]]
+        items.append({"sheet_id": SHEET, "range": item["range"],
+                      "cells": [[{"value": value} for value in values]]})
+    if not items:
+        return {"ok": True, "updated": 0}
+    sheet_json("+cells-set", "--writes -", json.dumps(items, ensure_ascii=False))
+    return {"ok": True, "updated": len(items)}
+
+
+def insert_sheet_row(position):
+    return sheet_json("+dim-insert",
+                      "--sheet-id %s --position %d --count 1 --inherit-style before"
+                      % (SHEET, int(position)))
+
+
+def write_task_reminder(summary, description, due, key):
+    """Create a Feishu task with a 0-minute reminder and read it back."""
+    created, _ = run_json(
+        "lark-cli task +create --as user "
+        f"--summary {shlex.quote(summary)} "
+        f"--description {shlex.quote(description)} "
+        f"--assignee {USER_OPEN_ID} "
+        f"--due {shlex.quote(due)} "
+        f"--idempotency-key {shlex.quote(key)} --json")
+    if not created.get("ok"):
+        return {"ok": False, "stage": "create", "error": "飞书任务创建失败",
+                "response": created}
+    guid = (created.get("data") or {}).get("guid")
+    if not guid:
+        return {"ok": False, "stage": "create", "error": "飞书任务未返回编号"}
+
+    reminded, _ = run_json(
+        "lark-cli task +reminder --as user "
+        f"--task-id {shlex.quote(guid)} --set 0 --json")
+    readback, _ = run_json(
+        "lark-cli task tasks get --as user "
+        f"--task-guid {shlex.quote(guid)} --user-id-type open_id --format json")
+    task = ((readback.get("data") or {}).get("task") or {}) if readback.get("ok") else {}
+    reminders = task.get("reminders") or []
+    has_zero = any(item.get("relative_fire_minute") == 0
+                   for item in reminders if isinstance(item, dict))
+    if not (readback.get("ok") and has_zero):
+        return {"ok": False, "guid": guid, "stage": "readback",
+                "error": "飞书任务提醒未能确认，请先核对任务状态",
+                "create_ok": bool(created.get("ok")),
+                "remind_ok": bool(reminded.get("ok")),
+                "readback_ok": bool(readback.get("ok"))}
+    return {"ok": True, "guid": guid, "due": task.get("due"),
+            "reminders": reminders, "url": task.get("url")}
+
+
 def main():
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -159,20 +275,7 @@ def main():
     args = parser.parse_args()
 
     if args.cmd == "table":
-        proc = wsl(
-            "lark-cli sheets +csv-get "
-            f"--spreadsheet-token {SPREADSHEET} --sheet-id {SHEET} "
-            "--as user --json"
-        )
-        if proc.returncode or not proc.stdout:
-            sys.stderr.write(proc.stderr or "empty table response")
-            return proc.returncode or 1
-        data = json.loads(proc.stdout)
-        if not data.get("ok"):
-            raise RuntimeError("飞书表格查询失败：" + json.dumps(data.get("error"), ensure_ascii=False))
-        raw_csv = (data.get("data") or {}).get("annotated_csv")
-        if not isinstance(raw_csv, str):
-            raise RuntimeError("飞书表格响应缺少 annotated_csv")
+        raw_csv = tracker_raw()
         if args.compact:
             compact_table(raw_csv)
         else:
@@ -305,47 +408,9 @@ def main():
         return 0 if ok else 1
 
     if args.cmd == "create":
-        create_cmd = (
-            "lark-cli task +create --as user "
-            f"--summary {shlex.quote(args.summary)} "
-            f"--description {shlex.quote(args.description)} "
-            f"--assignee {USER_OPEN_ID} "
-            f"--due {shlex.quote(args.due)} "
-            f"--idempotency-key {shlex.quote(args.key)} --json"
-        )
-        created, _ = run_json(create_cmd)
-        if not created.get("ok"):
-            print(json.dumps({"ok": False, "stage": "create", "response": created}, ensure_ascii=False))
-            return 1
-        guid = (created.get("data") or {}).get("guid")
-        if not guid:
-            print(json.dumps({"ok": False, "stage": "create", "error": "no_guid", "response": created}, ensure_ascii=False))
-            return 1
-
-        reminded, _ = run_json(
-            "lark-cli task +reminder --as user "
-            f"--task-id {shlex.quote(guid)} --set 0 --json"
-        )
-        readback, _ = run_json(
-            "lark-cli task tasks get --as user "
-            f"--task-guid {shlex.quote(guid)} --user-id-type open_id --format json"
-        )
-
-        task = ((readback.get("data") or {}).get("task") or {}) if readback.get("ok") else {}
-        reminders = task.get("reminders") or []
-        has_zero = any(r.get("relative_fire_minute") == 0 for r in reminders if isinstance(r, dict))
-        ok = bool(readback.get("ok")) and has_zero
-        print(json.dumps({
-            "ok": ok,
-            "guid": guid,
-            "due": task.get("due"),
-            "reminders": reminders,
-            "url": task.get("url"),
-            "create_ok": bool(created.get("ok")),
-            "remind_ok": bool(reminded.get("ok")),
-            "readback_ok": bool(readback.get("ok")),
-        }, ensure_ascii=False))
-        return 0 if ok else 1
+        result = write_task_reminder(args.summary, args.description, args.due, args.key)
+        print(json.dumps(result, ensure_ascii=False))
+        return 0 if result.get("ok") else 1
 
     return 2
 

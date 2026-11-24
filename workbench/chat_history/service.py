@@ -33,16 +33,18 @@ def project(cwd):
 
 
 class HistoryService:
-    def __init__(self, base, sources=None, clock=time.time):
+    def __init__(self, base, sources=None, clock=time.time, source_loader=None):
         self.base, self.clock = Path(base), clock
         self.path = self.base / 'chat-history.sqlite3'
         self.sources = sources
+        self.source_loader = source_loader
         self.lock = threading.RLock()
         self.stop = threading.Event()
         self.worker = None
         self.scanning = False
         self.last_scan = 0
         self.error = ''
+        self.scan_deadline = None
         self.source_status = []
         self.base.mkdir(parents=True, exist_ok=True)
         with self.connect() as db:
@@ -100,9 +102,9 @@ class HistoryService:
                         names[identity] = {'name': name, 'source': source}
         return names
 
-    def recent(self, module, hours=48, max_chars=14000, until=None):
+    def recent(self, module, hours=48, max_chars=14000, until=None, source_ids=None, path_filter=None):
         from .recent import recent
-        return recent(self,module,hours,max_chars,until)
+        return recent(self,module,hours,max_chars,until,source_ids,path_filter)
 
     def request_refresh(self, force=False):
         with self.lock:
@@ -126,14 +128,16 @@ class HistoryService:
                 'sources': [s for s in self.source_status if s['module'] == module],
                 'coverage_note': '仅整理已列出的本机会话文件；Claude 普通 Chat 与未接入的云端聊天不在本次范围内。'}
 
-    def refresh(self):
+    def refresh(self, sources=None, prune=True, deadline=None, path_filter=None):
         """Synchronous entry for tests/maintenance; the HTTP consumer uses a thread."""
-        sources = self.sources if self.sources is not None else discover(self.base)
+        self.scan_deadline = deadline
+        sources = sources if sources is not None else self.source_loader() if self.source_loader else self.sources if self.sources is not None else discover(self.base)
         roles = bridge_roles(sources)
         source_ids = {s.id for s in sources}
-        with self.connect() as db, db:
-            old_sources = {r[0] for r in db.execute('SELECT DISTINCT source_id FROM history_files')}
-            db.executemany('DELETE FROM history_files WHERE source_id=?', [(key,) for key in old_sources - source_ids])
+        if prune:
+            with self.connect() as db, db:
+                old_sources = {r[0] for r in db.execute('SELECT DISTINCT source_id FROM history_files')}
+                db.executemany('DELETE FROM history_files WHERE source_id=?', [(key,) for key in old_sources - source_ids])
         statuses = []
         for source in sources:
             if self.stop.is_set():
@@ -153,12 +157,16 @@ class HistoryService:
                 else:
                     root = source.path.resolve()
                     titles = codex_titles(source)
-                    for path in source.path.rglob('*.jsonl'):
+                    for path in ([source.path] if source.path.is_file() else source.path.rglob('*.jsonl')):
                         if self.stop.is_set():
                             return
+                        if self.scan_deadline and time.monotonic() >= self.scan_deadline:
+                            raise TimeoutError('聊天索引整理超时，本轮未读全')
                         if 'subagents' in path.relative_to(source.path).parts:
                             continue
                         if not path.resolve().is_relative_to(root):
+                            continue
+                        if path_filter is not None and not path_filter(str(path)):
                             continue
                         key = digest(source.id + ':' + str(path))
                         seen.add(key)
@@ -169,7 +177,7 @@ class HistoryService:
                             state['errors'] += 1
                             state['message'] = '部分文件读取失败：' + type(exc).__name__
                 # Only remove vanished transcripts after a successful directory walk.
-                if not state['errors']:
+                if not state['errors'] and path_filter is None:
                     with self.connect() as db, db:
                         ids = [r[0] for r in db.execute('SELECT id FROM history_files WHERE source_id=?', (source.id,))]
                         db.executemany('DELETE FROM history_files WHERE id=?', [(key,) for key in ids if key not in seen])
@@ -233,6 +241,8 @@ class HistoryService:
             stream.seek(offset)
             batch = []
             while not self.stop.is_set():
+                if self.scan_deadline and time.monotonic() >= self.scan_deadline:
+                    raise TimeoutError('聊天索引整理超时')
                 start = stream.tell()
                 line = stream.readline(MAX_LINE + 1)
                 if not line:
