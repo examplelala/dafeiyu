@@ -4,9 +4,13 @@ workbench/*.sqlite3-*
 workbench/auto-state/
 workbench/backups/
 workbench/worker-state/
+workbench/input-cache/
+workbench/preview-cache/
+workbench/input-secrets/
 workbench/runner.lock
 workbench/*.log
 workbench/*.jsonl
+workbench/file-downloads.jsonl*
 workbench/context.md
 workbench/_claude.txt
 workbench/_codex.txt
@@ -17,6 +21,8 @@ workbench/console-runtime.json
 workbench/notify-channel.json
 workbench/chat-history-sources.json
 workbench/public-access/
+workbench/chat-artifacts/
+workbench/map-config.json
 workbench/*.key
 workbench/assets/*.lnk
 
@@ -39,3 +45,7 @@ venv/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# ---- 本地工具状态（cc-connect / workbuddy）----
+.cc-connect/
+.workbuddy/
