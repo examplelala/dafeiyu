@@ -12,10 +12,14 @@
       <div id="map" role="region" aria-label="高德交互地图"></div>
       <div class="map-placeholder" id="map-placeholder" role="status"><span class="map-orbit" aria-hidden="true">◎</span><strong id="map-status">正在展开地图</strong><p id="map-help">地点信息已准备好，地图加载中…</p><button id="retry" type="button" hidden>重新加载地图</button></div>
       <div class="map-tools"><span class="city-badge" id="city" hidden></span><button id="fit" type="button" title="让地图显示全部地点" disabled><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 3H3v4m10-4h4v4M3 13v4h4m10-4v4h-4M7 10h6m-3-3v6"/></svg>全部</button><a id="amap-open" target="_blank" rel="noopener noreferrer" title="在高德中打开当前地点或路线">高德打开 ↗</a></div>
+      <div id="map-legend" class="map-legend" hidden><span><i class="reference-dot"></i>参照位置</span><span><i class="target-dot"></i>目标地点</span></div>
       <button id="map-expand" type="button" class="map-expand" aria-label="放大查看地图">放大地图 ⤢</button>
       <div class="selection" id="selection" hidden><span class="selection-number" id="selected-number"></span><div><p class="selection-caption">当前选中</p><strong id="selected-name"></strong><p id="selected-address"></p></div><a id="selected-link" target="_blank" rel="noopener noreferrer">高德查看 ↗</a></div>
     </div>
     <aside class="places-panel" aria-label="地点与出行信息">
+      <section id="reference-card" class="reference-card" aria-label="距离参照位置" hidden><span class="reference-caption">距离参照</span><strong id="reference-name"></strong><p id="reference-meta" hidden></p><p id="reference-distance-note" class="distance-caption">下方距离均为直线距离</p></section>
+      <p id="location-note" class="location-note" role="status" hidden></p>
+      <p id="route-notice" class="route-notice" role="status" hidden></p>
       <details class="weather-card" id="weather" hidden><summary id="weather-title"></summary><div id="weather-body"></div></details>
       <div id="explore-context" class="explore-context" hidden></div>
       <nav class="panel-tabs" id="panel-tabs" aria-label="切换地图信息" hidden><button type="button" id="itinerary-tab" aria-pressed="false" aria-controls="itinerary-panel" hidden>行程安排</button><button type="button" id="routes-tab" aria-pressed="true" aria-controls="route-panel" hidden>出行对比</button><button type="button" id="places-tab" aria-pressed="false" aria-controls="place-panel">地点清单</button></nav>
@@ -25,6 +29,7 @@
       <section class="route-panel" id="route-panel" aria-label="出行方式对比" hidden>
         <label class="destination-filter" id="destination-filter" hidden>目的地<select id="destination-select" aria-label="选择目的地"></select></label>
         <p class="route-endpoints" id="route-endpoints" hidden></p>
+        <p id="route-order" class="route-order"></p>
         <div class="route-list" id="routes" aria-label="选择出行方案"></div>
         <section class="route-detail" id="route-detail" aria-label="方案详情" aria-live="polite">
           <h2 id="route-title"></h2><div id="route-primary" class="route-primary"></div><p id="route-metrics" class="route-metrics" hidden></p>

@@ -17,6 +17,7 @@ async function intercept(page){
   if(p==='/api/inspection/sources')return json({sources:[],connections:[],connectors:[],parser_names:{}});
       if(p==='/api/manager/credits')return json({status:'ready',balance:1234,accounts:2,realms:{cn:{status:'ready',balance:1000,accounts:1,updated_at:Date.now()/1000},global:{status:'ready',balance:234,accounts:1,updated_at:Date.now()/1000}},refreshing:false});
       if(p==='/api/state')return json(state);
+  if(p==='/api/location')return json({enabled:false,fix:{},computer:{enabled:false,fix:{}}});
   if(p==='/api/agents')return json({agents});
   if(p==='/api/links')return json({checks:[]});
   if(p==='/api/fish/state')return json({memory:{name:'小鱼'},events:[],preferences:{},pet:{ready:true}});

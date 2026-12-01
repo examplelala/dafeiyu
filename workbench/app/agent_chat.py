@@ -21,6 +21,7 @@ from pathlib import Path
 from core import wsl
 from core.channels.feishu import envelope_from
 from . import agent_cards
+from .reply_footer import antigravity_context_remaining, lines as reply_footer_lines
 from chat_history.parsers import clean, text_content
 
 AGENTS = {
@@ -29,6 +30,8 @@ AGENTS = {
     'daxiaojie': {'name': '大小姐', 'project': 'daxiaojie', 'history': 'claude',
                   'chat_id': 'oc_c536264a83a306779a5e5bef1fabe75f'},
 }
+
+HAKIMI_CONFIG = Path(__file__).resolve().parents[1] / 'input-secrets' / 'hakimi' / 'feishu.json'
 
 INBOX_CONFIG = Path(__file__).resolve().parents[1] / 'input-secrets' / 'text-inbox' / 'chat.json'
 INBOX_TEXT_BYTES = 120000
@@ -53,10 +56,35 @@ _cache = {}
 _lock = threading.Lock()
 
 
+def configured_agents():
+    agents = dict(AGENTS)
+    try:
+        data = json.loads(HAKIMI_CONFIG.read_text('utf-8-sig'))
+    except (OSError, ValueError): data = {}
+    try:
+        bridge = json.loads((HAKIMI_CONFIG.parents[1]/'local-windows'/'bridge.json').read_text('utf-8-sig'))
+    except (OSError, ValueError): bridge = {}
+    if not data.get('chat_id') and not bridge.get('assistants', {}).get('hakimi', {}).get('enabled'): return agents
+    if not data.get('chat_id'):
+        # Bind the first Feishu channel only when there is exactly one unambiguous chat.
+        chats = set()
+        for path in _sessions_dir().glob('hakimi_*.json'):
+            if path.name.endswith('.remote.json'): continue
+            try: saved = json.loads(path.read_text('utf-8'))
+            except (OSError, ValueError): continue
+            for key in saved.get('user_sessions', {}):
+                parts = key.split(':')
+                if len(parts)>=3 and parts[0]=='feishu' and re.fullmatch(r'oc_[A-Za-z0-9]+',parts[1]): chats.add(parts[1])
+        if len(chats)==1: data['chat_id'] = chats.pop()
+    agents['hakimi'] = {'name': '哈基米', 'project': 'hakimi', 'history': 'antigravity',
+                        'chat_id': data.get('chat_id', '') if re.fullmatch(r'oc_[A-Za-z0-9]+', str(data.get('chat_id', ''))) else ''}
+    return agents
+
+
 def agent(agent_id):
     info = None
     if isinstance(agent_id, str):
-        info = _inbox() if agent_id == 'inbox' else AGENTS.get(agent_id)
+        info = _inbox() if agent_id == 'inbox' else configured_agents().get(agent_id)
     if not info:
         raise ValueError('未知的助手')
     return info
@@ -64,7 +92,11 @@ def agent(agent_id):
 
 def list_agents(hide_bailong=False):
     rows = [{'id': key, 'name': info['name'], 'avatar_url': '/api/agents/'+key+'/avatar'}
-            for key, info in AGENTS.items() if not (hide_bailong and info.get("hidden"))]
+            for key, info in configured_agents().items() if not (hide_bailong and info.get("hidden"))]
+    from .agent_avatars import avatar_version
+    for row in rows:
+        version = avatar_version(configured_agents()[row['id']]['project'])
+        if version: row['avatar_url'] += '?v=' + version
     if _inbox():
         rows.append({'id': 'inbox', 'name': '文本箱', 'text_only': True,
                      'avatar_url': '/inbox-avatar.png'})
@@ -134,6 +166,7 @@ def sessions(agent_id, title_lookup=None):
     info = agent(agent_id)
     if info.get('text_only'):
         return {'sessions': [], 'active': '', 'available': True, 'text_only': True}
+    if not info['chat_id']: return {'sessions': [], 'active': '', 'available': False}
     data = _read_store(info['project'], info['chat_id'])
     if data is None:
         return {'sessions': [], 'active': '', 'available': False}
@@ -150,7 +183,7 @@ def sessions(agent_id, title_lookup=None):
         native_by_session[sid] = list(dict.fromkeys(str(value) for value in
             [record.get('agent_session_id'), *reversed(record.get('past_agent_session_ids') or [])] if value))
     native_ids = list(dict.fromkeys(value for values in native_by_session.values() for value in values))
-    names = title_lookup(info['history'], native_ids) if title_lookup and native_ids else {}
+    names = title_lookup(info['history'], native_ids) if title_lookup and native_ids and info['history'] in ('claude','codex') else {}
     for sid in ids:
         sess = (data.get('sessions') or {}).get(sid)
         if not isinstance(sess, dict):
@@ -173,6 +206,8 @@ def state(agent_id, title_lookup=None):
     result = {'id': agent_id, 'name': info['name'], 'chat_id': info['chat_id'],
               'open_url': 'https://applink.feishu.cn/client/chat/open?openChatId=' + info['chat_id']}
     result.update(sessions(agent_id, title_lookup=title_lookup))
+    result['pending_setup'] = not bool(info['chat_id'])
+    if result['pending_setup']: result['open_url'] = ''
     return result
 
 
@@ -236,8 +271,185 @@ def _error_text(envelope):
     return json.dumps(envelope.get('error') or envelope.get('_notice') or {}, ensure_ascii=False)[:300]
 
 
+# Antigravity exposes remaining quota through the CLI's own /quota slash command.
+# The command is local (no model turn, no conversation) and returns JSON, so the
+# workbench never calls a private quota endpoint or copies the OAuth token.
+_QUOTA_TTL = 120
+_QUOTA_ERROR_TTL = 30
+_QUOTA_SCRIPT = ('env -u HTTPS_PROXY -u https_proxy -u HTTP_PROXY -u http_proxy '
+                 'bash /mnt/f/dafeiyu/workbench/tools/antigravity_cli.sh '
+                 '-p /quota --output-format json')
+_quota_cache = {}
+_quota_lock = threading.Lock()
+
+
+def _parse_quota_text(text):
+    """Fallback for CLI versions that print the tab-separated quota table."""
+    groups = {}
+    for line in text.splitlines():
+        parts = line.split('\t')
+        if len(parts) != 4 or not parts[2].strip().endswith('%'):
+            continue
+        try:
+            remaining = float(parts[2].strip().rstrip('%')) / 100.0
+        except ValueError:
+            continue
+        group = groups.setdefault(parts[0].strip(), {'name': parts[0].strip(), 'description': '', 'buckets': []})
+        group['buckets'].append({'id': '', 'name': parts[1].strip(), 'window': '',
+                                 'remaining': max(0.0, min(1.0, remaining)),
+                                 'reset_time': parts[3].strip(), 'description': ''})
+    return list(groups.values())
+
+
+def _parse_quota(stdout):
+    text = (stdout or '').strip().lstrip('﻿')
+    start = text.find('{')
+    if start < 0:
+        groups = _parse_quota_text(text)
+        if groups:
+            return groups
+        raise ValueError('额度响应中没有 JSON')
+    try:
+        data = json.loads(text[start:])
+    except ValueError:
+        end = text.rfind('}')
+        if end <= start:
+            raise
+        data = json.loads(text[start:end + 1])
+    command = data.get('command') if isinstance(data, dict) else None
+    payload = command.get('data') if isinstance(command, dict) else None
+    if not isinstance(payload, dict) or not isinstance(payload.get('groups'), list):
+        raise ValueError('额度响应缺少分组')
+    groups = []
+    for group in payload['groups']:
+        if not isinstance(group, dict):
+            continue
+        buckets = []
+        for bucket in group.get('buckets') or []:
+            if not isinstance(bucket, dict):
+                continue
+            try:
+                remaining = float(bucket.get('remaining_fraction'))
+            except (TypeError, ValueError):
+                continue
+            buckets.append({
+                'id': str(bucket.get('id') or ''),
+                'name': str(bucket.get('name') or ''),
+                'window': str(bucket.get('window') or ''),
+                'remaining': max(0.0, min(1.0, remaining)),
+                'reset_time': str(bucket.get('reset_time') or ''),
+                'description': str(bucket.get('description') or ''),
+            })
+        groups.append({'name': str(group.get('name') or ''),
+                       'description': str(group.get('description') or ''),
+                       'buckets': buckets})
+    if not groups:
+        raise ValueError('额度响应没有可用分组')
+    return groups
+
+
+def _fetch_quota(run=None):
+    kwargs = {'capture_output': True, 'text': True, 'encoding': 'utf-8',
+              'errors': 'replace', 'timeout': 25}
+    if os.name == 'nt':
+        kwargs['creationflags'] = subprocess.CREATE_NO_WINDOW
+    try:
+        result = (run or subprocess.run)(wsl.shell(_QUOTA_SCRIPT), **kwargs)
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError('Antigravity 额度查询超时') from exc
+    if result.returncode:
+        raise RuntimeError('Antigravity 额度查询失败')
+    return _parse_quota(result.stdout)
+
+
+def quota(agent_id, run=None):
+    """Remaining Antigravity quota for the account behind 哈基米."""
+    info = agent(agent_id)
+    if info.get('history') != 'antigravity':
+        return {'supported': False}
+    now = time.monotonic()
+    with _quota_lock:
+        hit = _quota_cache.get(agent_id)
+        if hit:
+            at, payload = hit
+            ttl = _QUOTA_ERROR_TTL if payload.get('error') else _QUOTA_TTL
+            if now - at < ttl:
+                return dict(payload, cached=True, age=round(now - at))
+        try:
+            payload = {'supported': True, 'groups': _fetch_quota(run=run)}
+        except Exception as exc:  # A quota lookup must never break the chat surface.
+            payload = {'supported': True, 'groups': [], 'error': str(exc)[:200]}
+        payload['fetched_at'] = dt.datetime.now().astimezone().isoformat(timespec='seconds')
+        _quota_cache[agent_id] = (time.monotonic(), payload)
+        return dict(payload, cached=False)
+
+
+_DURATION_RE = re.compile(r'用时\s*([0-9]+(?:\.[0-9]+)?\s*(?:s|秒|m|min|分[0-9]*s?))')
+_LEGACY_FOOTER = re.compile(r'(?m)^\s*[*_]*[A-Za-z0-9_.:-]+\s*·\s*(?:/mnt/\S+|F:\\.*?)[*_]*\s*$')
+
+
+def _strip_legacy_footer(text):
+    """Drop cc-connect's single-line model/workdir footer before ours is added."""
+    if not text:
+        return text
+    lines = text.rstrip().splitlines()
+    if lines and _LEGACY_FOOTER.match(lines[-1]):
+        lines.pop()
+        while lines and lines[-1].strip() in ('', '---', '***', '___'):
+            lines.pop()
+    return '\n'.join(lines).rstrip()
+
+
+def _attach_antigravity_footer(rows, conversation_id=''):
+    """Strip the old footer and attach the workbench footer to each final reply."""
+    for row in rows:
+        if row.get('sender') != 'bot':
+            continue
+        if row.get('type') == 'text':
+            row['text'] = _strip_legacy_footer(row.get('text') or '')
+        card = row.get('card')
+        if isinstance(card, dict):
+            card['markdown'] = _strip_legacy_footer(card.get('markdown') or '')
+    rows[:] = [row for row in rows
+               if not (row.get('sender') == 'bot'
+                       and not (row.get('text') or '').strip()
+                       and not (isinstance(row.get('card'), dict)
+                                and ((row['card'].get('markdown') or '').strip()
+                                     or row['card'].get('title') or row['card'].get('buttons')))
+                       and not row.get('images') and not row.get('previews'))]
+    for index, row in enumerate(rows):
+        if row.get('sender') != 'bot':
+            continue
+        if index + 1 < len(rows) and rows[index + 1].get('sender') != 'user':
+            continue
+        target = row
+        if target.get('type') not in ('text', 'card'):
+            for previous in reversed(rows[:index + 1]):
+                if previous.get('sender') == 'bot' and previous.get('type') in ('text', 'card'):
+                    target = previous
+                    break
+        duration = ''
+        for previous in reversed(rows[:index + 1]):
+            card = previous.get('card') if isinstance(previous.get('card'), dict) else {}
+            text = (previous.get('text') or '') + ' ' + (card.get('markdown') or '')
+            match = _DURATION_RE.search(text)
+            if match:
+                duration = match.group(1).replace(' ', '')
+                break
+        target['footer'] = reply_footer_lines('hakimi', duration)
+    if conversation_id:
+        context = antigravity_context_remaining(conversation_id)
+        if context:
+            for row in reversed(rows):
+                footer = row.get('footer')
+                if footer and len(footer) >= 2:
+                    footer[1] = '上下文剩余 ' + context + ' · ' + footer[1]
+                    break
+
+
 def messages(agent_id, limit=50, run=None):
     info = agent(agent_id)
+    if not info['chat_id']: return {'messages': [], 'chat_id': '', 'pending_setup': True}
     try:
         limit = min(max(1, int(limit)), 50)
     except (TypeError, ValueError):
@@ -260,6 +472,14 @@ def messages(agent_id, limit=50, run=None):
     if info.get('text_only'):
         items = [item for item in items if not item.get('deleted')]
     rows = [row for row in (agent_cards.normalize_message(item) for item in items) if row]
+    if info.get('history') == 'antigravity':
+        conversation_id = ''
+        try:
+            active = next((s for s in sessions('hakimi').get('sessions', []) if s.get('active')), None)
+            conversation_id = (active or {}).get('agent_session_id', '')
+        except (ValueError, RuntimeError):
+            pass
+        _attach_antigravity_footer(rows, conversation_id)
     if info.get('text_only'):
         for row in rows:
             if row['type'] == 'card' and row.get('card'):
@@ -327,6 +547,7 @@ def check_images(images):
 
 def send(agent_id, text, run=None, images=None):
     info = agent(agent_id)
+    if not info['chat_id']: raise ValueError('哈基米的飞书入口正在绑定，请先使用独立窗口')
     text_only = info.get('text_only')
     if text_only and images:
         raise ValueError('文本箱只发送文字')
@@ -447,6 +668,7 @@ def delete_session(agent_id, session_id, expected_agent_id, run=None):
         raise ValueError('文本箱没有 AI 会话')
     if not isinstance(session_id, str) or not session_id or len(session_id) > 100 or not isinstance(expected_agent_id, str):
         raise ValueError('请提供有效的会话编号')
+    if not info['chat_id']: return {'sessions': [], 'active': '', 'available': False}
     data = _read_store(info['project'], info['chat_id'])
     key = _user_key(data or {}, info['chat_id'])
     if not data or session_id not in (data.get('user_sessions') or {}).get(key, []):

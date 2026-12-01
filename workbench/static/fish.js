@@ -9,7 +9,8 @@ const draftKey='dafeiyu:chat-draft';
 try{$('#fish-message').value=(sessionStorage.getItem(draftKey)||'').slice(0,2000);}catch{}
 function updateComposer(){
   const input=$('#fish-message'),button=$('#fish-send'),counter=$('#fish-character-count');
-  input.style.height='auto';input.style.height=Math.min(180,Math.max(parseFloat(getComputedStyle(input).minHeight)||56,input.scrollHeight))+'px';
+  input.style.height='auto';const minimum=parseFloat(getComputedStyle(input).minHeight)||56;
+  input.style.height=Math.min(180,Math.max(minimum,input.value?input.scrollHeight:minimum))+'px';
   button.disabled=busy||!input.value.trim();button.textContent=busy?'思考中…':'发送 ↗';button.setAttribute('aria-busy',String(busy));
   counter.hidden=input.value.length<1600;counter.textContent=input.value.length+' / 2000';
   try{if(input.value)sessionStorage.setItem(draftKey,input.value);else sessionStorage.removeItem(draftKey);}catch{}

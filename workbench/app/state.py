@@ -4,7 +4,7 @@ from reminder_core.model_fallback import ModelFallback
 from reminder_core.views import item_views, task_views
 
 
-VIEWS = {'local-windows', 'overview', 'work', 'auto', 'items', 'inspection', 'runs', 'settings', 'fish', 'bailong', 'daxiaojie', 'inbox', 'codex', 'claude', 'activity', 'timeline', 'files'}
+VIEWS = {'local-windows', 'overview', 'work', 'auto', 'items', 'inspection', 'runs', 'settings', 'fish', 'bailong', 'hakimi', 'daxiaojie', 'inbox', 'codex', 'claude', 'activity', 'timeline', 'files'}
 
 
 def page_state(server, view):

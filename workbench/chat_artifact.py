@@ -23,6 +23,10 @@ def main():
     search.add_argument('--scene', choices=['auto', 'place', 'explore'], default='auto')
     search.add_argument('--location', help='周边搜索中心：经度,纬度')
     search.add_argument('--center-name', default='')
+    reference = search.add_mutually_exclusive_group()
+    reference.add_argument('--user-location', choices=['phone', 'computer'], help='读取已同步的有效设备位置作为距离参照，不改变搜索范围')
+    reference.add_argument('--reference-location', help='已确认参照点的高德坐标：经度,纬度；不改变搜索范围')
+    search.add_argument('--reference-name', default='', help='指定参照点名称，例如家、公司、杭州东站')
     search.add_argument('--radius', type=int, default=3000)
     search.add_argument('--city', default='')
     search.add_argument('--title', default='')
@@ -31,6 +35,8 @@ def main():
     query.add_argument('--tool', required=True, choices=sorted(amap.READ_TOOLS))
     query.add_argument('--arguments', required=True, help='JSON 对象')
     query.add_argument('--output', type=Path, help='将完整结果写入文件，保留路线几何数据')
+    route = commands.add_parser('route-map', help='一次查询并发布驾车、公交和适合距离的步行方案')
+    route.add_argument('--input', required=True, help='含 destination、可选 origin/preferred_mode 的 JSON 文件或 -')
     args = parser.parse_args()
     if args.command == 'query':
         result = amap.query(args.tool, json.loads(args.arguments), args.base)
@@ -38,7 +44,11 @@ def main():
             args.output.write_text(json.dumps(result, ensure_ascii=False), encoding='utf-8')
             result = {'ok': True, 'file': str(args.output), 'tool': args.tool}
     else:
-        if args.command == 'search-map':
+        if args.command == 'route-map':
+            from app.route_planner import plan_routes
+            arguments = json.loads(sys.stdin.read() if args.input == '-' else Path(args.input).read_text(encoding='utf-8-sig'))
+            payload = plan_routes(arguments, args.base)
+        elif args.command == 'search-map':
             payload = amap.search_map(vars(args), args.base)
         else:
             payload = json.loads(sys.stdin.read() if args.input == '-' else Path(args.input).read_text(encoding='utf-8-sig'))

@@ -1,0 +1,108 @@
+{
+  "version": 1,
+  "agent": "daxiaojie",
+  "reviewed_on": "2026-11-29",
+  "notice": "这里只展示能力与接入方式，不执行操作。登录、权限及当前会话是否加载，均以实际调用为准。",
+  "groups": [
+    {
+      "id": "feishu",
+      "name": "飞书",
+      "note": "已有 lark-cli，可按需调用；飞书 MCP 未直接注册到大小姐。各项账号权限未在此页检测。",
+      "items": [
+        {"id": "feishu.documents", "name": "搜索与读取文档", "description": "搜索云文档并读取正文。", "sources": [{"kind": "CLI", "name": "lark-cli"}]},
+        {"id": "feishu.tables.read", "name": "读取电子表格与多维表格", "description": "查看表格、字段和记录。", "sources": [{"kind": "CLI", "name": "lark-cli"}]},
+        {"id": "feishu.tables.write", "name": "新增与更新表格记录", "description": "按任务要求写入，并回读核对结果。", "sources": [{"kind": "CLI", "name": "lark-cli"}]},
+        {"id": "feishu.calendar", "name": "查询与管理日历", "description": "查看日程，按要求创建或调整日程。", "sources": [{"kind": "CLI", "name": "lark-cli"}]},
+        {"id": "feishu.mail", "name": "读取与处理飞书邮件", "description": "使用飞书邮箱入口；与下方网易邮箱分开。", "sources": [{"kind": "CLI", "name": "lark-cli"}]},
+        {"id": "feishu.tasks", "name": "查询与管理任务", "description": "查看、创建和更新飞书任务。", "sources": [{"kind": "CLI", "name": "lark-cli"}]},
+        {"id": "feishu.reminder", "name": "设置飞书任务提醒", "description": "CLI 已有入口；专用 feishu-reminder 规则尚未注入大小姐。", "status": "规则未注入", "sources": [{"kind": "CLI", "name": "lark-cli"}]},
+        {"id": "feishu.job-tracker", "name": "自动维护求职记录", "description": "表格可手动操作；自动同步所需的 job-tracker-feishu 规则尚未注入大小姐。", "status": "规则未注入", "sources": [{"kind": "CLI", "name": "lark-cli"}]}
+      ]
+    },
+    {
+      "id": "xiaohongshu",
+      "name": "小红书",
+      "note": "已有独立 MCP 服务及工作台调用封装，但未直接注册到大小姐；需按需发现调用入口，登录与权限未验证。",
+      "items": [
+        {"id": "xhs.search", "name": "搜索笔记", "description": "按关键词检索笔记。", "sources": [{"kind": "MCP", "name": "小红书服务（未原生接入大小姐）"}]},
+        {"id": "xhs.read", "name": "读取笔记详情与评论", "description": "查看笔记正文及服务返回的评论内容。", "sources": [{"kind": "MCP", "name": "小红书服务（未原生接入大小姐）"}]},
+        {"id": "xhs.profile", "name": "查看用户主页", "description": "查询用户资料和公开笔记。", "sources": [{"kind": "MCP", "name": "小红书服务（未原生接入大小姐）"}]},
+        {"id": "xhs.notifications", "name": "查看通知与未读信息", "description": "需小红书账号已登录。", "sources": [{"kind": "MCP", "name": "小红书服务（未原生接入大小姐）"}]},
+        {"id": "xhs.write", "name": "点赞、收藏、评论与发布", "description": "服务提供这些写入入口，执行前须明确操作对象与要求。", "sources": [{"kind": "MCP", "name": "小红书服务（未原生接入大小姐）"}]}
+      ]
+    },
+    {
+      "id": "maps",
+      "name": "高德地图与位置",
+      "note": "大小姐已登记高德和共享位置 MCP；地图交付使用项目展示 Skill 与共用脚本。",
+      "items": [
+        {"id": "maps.places", "name": "查找地点与周边", "description": "搜索地点、查询详情和附近候选。", "sources": [{"kind": "MCP", "name": "amap"}]},
+        {"id": "maps.location", "name": "读取已共享的位置", "description": "读取有效的手机或电脑位置；过期时提供更新入口。", "sources": [{"kind": "MCP", "name": "user-location"}]},
+        {"id": "maps.routes", "name": "比较驾车、公交与步行路线", "description": "通过共用入口查询、排序，并保留已取得的路线轨迹。", "sources": [{"kind": "Skill", "name": "dafeiyu-display"}, {"kind": "脚本", "name": "chat_artifact.py route-map"}]},
+        {"id": "maps.exhibit", "name": "展示地图与行程", "description": "生成可在聊天与历史记录中打开的地图。", "sources": [{"kind": "Skill", "name": "dafeiyu-display"}]}
+      ]
+    },
+    {
+      "id": "netease-mail",
+      "name": "网易邮箱",
+      "note": "已发现 netease-mail Skill，仅提供只读能力；邮箱认证情况以实际查询为准。",
+      "items": [
+        {"id": "mail.search", "name": "搜索与读取邮件", "description": "按邮箱、关键词等条件检索并读取邮件。", "sources": [{"kind": "Skill", "name": "netease-mail"}, {"kind": "脚本", "name": "netease-mail 邮件脚本"}]},
+        {"id": "mail.summary", "name": "整理招聘通知与邮件摘要", "description": "依据真实邮件整理时间、要求和待处理事项。", "sources": [{"kind": "Skill", "name": "netease-mail"}]}
+      ]
+    },
+    {
+      "id": "websearch",
+      "name": "网页搜索",
+      "note": "大小姐已登记 websearch-local MCP；具体网页能否读取取决于来源。",
+      "items": [
+        {"id": "web.search", "name": "搜索公开资料", "description": "搜索公开网页，整理相关信息与来源。", "sources": [{"kind": "MCP", "name": "websearch-local"}]}
+      ]
+    },
+    {
+      "id": "travel",
+      "name": "车次与美团旅行",
+      "note": "已发现车次查询和美团旅行 Skill；美团凭据及服务可用情况未在此页检测。",
+      "items": [
+        {"id": "travel.trains", "name": "查询车次、时刻、余票与票价", "description": "12306 只读查询，不登录、不购票、不改签。", "sources": [{"kind": "Skill", "name": "12306-train-query"}]},
+        {"id": "travel.meituan", "name": "查询酒店、交通与景点信息", "description": "按美团旅行 Skill 调用服务；需要相应凭据。", "sources": [{"kind": "Skill", "name": "meituan-travel"}]}
+      ]
+    },
+    {
+      "id": "mcd",
+      "name": "麦当劳",
+      "note": "大小姐已登记 mcd-readonly，只开放只读工具。",
+      "items": [
+        {"id": "mcd.stores", "name": "查询附近门店、菜单与商品", "description": "附近门店查询复用有效的共享位置。", "sources": [{"kind": "MCP", "name": "mcd-readonly"}]},
+        {"id": "mcd.price", "name": "核对套餐价格与已有优惠", "description": "查看可查询的券、活动和价格，不领券、不下单、不付款。", "sources": [{"kind": "MCP", "name": "mcd-readonly"}]}
+      ]
+    },
+    {
+      "id": "workbench",
+      "name": "工作台提醒与查询",
+      "note": "已发现 reminder-progress 和 scheduled-info-check Skill；沿用正式工作台处理，不另起第二份服务。",
+      "items": [
+        {"id": "workbench.progress", "name": "记录已有事项的完成、取消与改期", "description": "按已有事项同步进展与关联提醒。", "sources": [{"kind": "Skill", "name": "reminder-progress"}]},
+        {"id": "workbench.check", "name": "登记公开信息查询并通知", "description": "支持立即或定时读取公开网页；具体范围按 Skill 规则处理。", "sources": [{"kind": "Skill", "name": "scheduled-info-check"}]}
+      ]
+    },
+    {
+      "id": "display",
+      "name": "图示与图表",
+      "items": [
+        {"id": "display.diagrams", "name": "展示流程与结构关系", "description": "创建持久 Mermaid 图示，在聊天和历史中查看。", "sources": [{"kind": "Skill", "name": "dafeiyu-display"}]},
+        {"id": "display.charts", "name": "展示数据比较与趋势", "description": "根据有来源的数据生成图表。", "sources": [{"kind": "Skill", "name": "dafeiyu-display"}]},
+        {"id": "display.html", "name": "生成交互展示", "description": "按需要发布自包含 HTML 展示页。", "sources": [{"kind": "Skill", "name": "dafeiyu-display"}]}
+      ]
+    },
+    {
+      "id": "local",
+      "name": "本地文件与命令",
+      "note": "使用 Claude Code 内置工具；大小姐默认运行在 WSL，Windows 操作需使用对应入口。",
+      "items": [
+        {"id": "local.files", "name": "查找、阅读与修改文件", "description": "按任务范围处理代码和本地资料。", "sources": [{"kind": "内置", "name": "Claude Code 文件工具"}]},
+        {"id": "local.commands", "name": "运行命令与验证结果", "description": "执行脚本、构建、测试及必要的本机检查。", "sources": [{"kind": "内置", "name": "Claude Code Shell 工具"}]}
+      ]
+    }
+  ]
+}

@@ -1,0 +1,327 @@
+--- a/agent/antigravity/antigravity.go
++++ b/agent/antigravity/antigravity.go
+@@ -136,15 +136,40 @@
+ 	if models := a.configuredModels(); len(models) > 0 {
+ 		return models
+ 	}
+-	if models := a.fetchModelsFromAPI(ctx); len(models) > 0 {
+-		return models
+-	}
+-	return []core.ModelOption{
+-		{Name: "gemini-3.1-pro-preview", Desc: "Gemini 3.1 Pro Preview"},
+-		{Name: "gemini-3-flash-preview", Desc: "Gemini 3 Flash Preview"},
+-		{Name: "gemini-2.5-pro", Desc: "Gemini 2.5 Pro"},
+-		{Name: "gemini-2.5-flash", Desc: "Gemini 2.5 Flash"},
+-	}
++	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
++	defer cancel()
++	a.mu.RLock()
++	cmdName, dir := a.cmd, a.workDir
++	args := append(append([]string{}, a.cliExtraArgs...), "--output-format=json", "models")
++	env := append([]string{}, a.configEnv...)
++	a.mu.RUnlock()
++	cmd := exec.CommandContext(ctx, cmdName, args...)
++	cmd.Dir = dir
++	cmd.Env = core.MergeEnv(os.Environ(), env)
++	out, err := cmd.Output()
++	if err != nil {
++		return nil
++	}
++	var data struct {
++		Command struct {
++			Data struct {
++				Models []struct {
++					ID    string `json:"id"`
++					Label string `json:"label"`
++				} `json:"models"`
++			} `json:"data"`
++		} `json:"command"`
++	}
++	if json.Unmarshal(out, &data) != nil {
++		return nil
++	}
++	var models []core.ModelOption
++	for _, m := range data.Command.Data.Models {
++		if m.ID != "" {
++			models = append(models, core.ModelOption{Name: m.ID, Desc: m.Label})
++		}
++	}
++	return models
+ }
+ 
+ func (a *Agent) fetchModelsFromAPI(ctx context.Context) []core.ModelOption {
+@@ -227,7 +252,10 @@
+ 	return listAntigravitySessions(a.workDir)
+ }
+ 
+-func (a *Agent) DeleteSession(_ context.Context, sessionID string) error {
++func (a *Agent) DeleteSession(ctx context.Context, sessionID string) error {
++	if found, err := a.deleteCurrentSession(ctx, sessionID); found || err != nil {
++		return err
++	}
+ 	homeDir, err := os.UserHomeDir()
+ 	if err != nil {
+ 		return fmt.Errorf("antigravity: cannot determine home dir: %w", err)
+@@ -458,6 +486,9 @@
+ }
+ 
+ func listAntigravitySessions(workDir string) ([]core.AgentSessionInfo, error) {
++	if sessions, current, err := listCurrentSessions(workDir); current || err != nil {
++		return sessions, err
++	}
+ 	homeDir, err := os.UserHomeDir()
+ 	if err != nil {
+ 		return nil, fmt.Errorf("antigravity: cannot determine home dir: %w", err)
+--- a/agent/antigravity/session.go
++++ b/agent/antigravity/session.go
+@@ -150,9 +150,6 @@
+ 		agyConfigDir = as.permissionBridge.AgyConfigDir()
+ 	}
+ 	args := as.buildAntigravityArgs(chatID, isResume, as.mode, agyConfigDir, fullPrompt)
+-	if strings.TrimSpace(as.model) != "" {
+-		slog.Warn("antigravitySession: model is configured but ignored because agy does not support --model yet", "model", as.model)
+-	}
+ 
+ 	var ctx context.Context
+ 	var cancel context.CancelFunc
+@@ -218,11 +215,14 @@
+ 		args = append(args, "--conversation", chatID)
+ 	}
+ 	args = append(args, "--output-format=stream-json")
++	if model := strings.TrimSpace(as.model); model != "" {
++		args = append(args, "--model", model)
++	}
+ 	switch mode {
+ 	case "yolo":
+ 		args = append(args, "--dangerously-skip-permissions")
+ 	case "plan":
+-		args = append(args, "--sandbox")
++		args = append(args, "--mode=plan", "--sandbox")
+ 	}
+ 	args = append(args, "-p", fullPrompt)
+ 	return args
+@@ -301,6 +301,9 @@
+ 			continue
+ 		}
+ 		for _, event := range events {
++			if event.SessionID != "" {
++				as.chatID.Store(event.SessionID)
++			}
+ 			select {
+ 			case as.events <- event:
+ 			case <-as.ctx.Done():
+--- a/agent/antigravity/output.go
++++ b/agent/antigravity/output.go
+@@ -2,6 +2,7 @@
+ 
+ import (
+ 	"encoding/json"
++	"fmt"
+ 	"strings"
+ 
+ 	"github.com/chenhg5/cc-connect/core"
+@@ -134,6 +135,13 @@
+ 			}
+ 		}
+ 	case "result":
++		if envelope.Result.Status != "" && envelope.Result.Status != "SUCCESS" {
++			message := envelope.Result.Error
++			if message == "" {
++				message = "Antigravity ended with status " + envelope.Result.Status
++			}
++			events = append(events, core.Event{Type: core.EventError, Error: fmt.Errorf("%s", message)})
++		}
+ 		if !p.hasText && envelope.Result.Response != "" {
+ 			p.hasText = true
+ 			events = append(events, core.Event{Type: core.EventText, Content: envelope.Result.Response})
+--- a/agent/antigravity/session_test.go
++++ b/agent/antigravity/session_test.go
+@@ -278,3 +278,45 @@
+ 	}
+ 	return false
+ }
++
++func TestBuildAntigravityArgs_PassesSelectedModel(t *testing.T) {
++	s := &antigravitySession{model: "actual-model"}
++	args := s.buildAntigravityArgs("", false, "yolo", "", "hello")
++	for i, arg := range args {
++		if arg == "--model" && i+1 < len(args) && args[i+1] == "actual-model" {
++			return
++		}
++	}
++	t.Fatalf("selected model missing: %v", args)
++}
++
++func TestStreamConversationID_IsRetainedForNextTurn(t *testing.T) {
++	s := &antigravitySession{}
++	script := filepath.Join(t.TempDir(), "fake-agy")
++	if err := os.WriteFile(script, []byte("#!/bin/sh\nprintf '%s\\n' '{\"event\":\"init\",\"conversation_id\":\"retained-id\"}' '{\"event\":\"result\",\"result\":{\"conversation_id\":\"retained-id\",\"status\":\"SUCCESS\",\"response\":\"ok\"}}'\n"), 0700); err != nil {
++		t.Fatal(err)
++	}
++	var err error
++	s, err = newAntigravitySession(context.Background(), script, nil, t.TempDir(), "", "yolo", "", nil, 0)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer s.Close()
++	if err = s.Send("hello", "", nil, nil); err != nil {
++		t.Fatal(err)
++	}
++	deadline := time.After(3 * time.Second)
++	for {
++		select {
++		case e := <-s.Events():
++			if e.Type == core.EventResult {
++				if s.CurrentSessionID() != "retained-id" {
++					t.Fatalf("session was lost: %q", s.CurrentSessionID())
++				}
++				return
++			}
++		case <-deadline:
++			t.Fatal("timeout")
++		}
++	}
++}
+--- a/agent/antigravity/output_test.go
++++ b/agent/antigravity/output_test.go
+@@ -61,3 +61,14 @@
+ 		t.Fatalf("plain line = recognized %v, events %+v", recognized, events)
+ 	}
+ }
++
++func TestResultError_EmitsFailureInsteadOfSuccess(t *testing.T) {
++	p := newAgyOutputParser()
++	_, events := p.parseLine([]byte(`{"event":"result","result":{"status":"ERROR","error":"quota exhausted"}}`))
++	for _, e := range events {
++		if e.Type == core.EventError && e.Error != nil && e.Error.Error() == "quota exhausted" {
++			return
++		}
++	}
++	t.Fatalf("error was lost: %+v", events)
++}
+--- /dev/null
++++ b/agent/antigravity/history_current.go
+@@ -0,0 +1,92 @@
++package antigravity
++
++import (
++	"context"
++	"database/sql"
++	"encoding/json"
++	"fmt"
++	"net/url"
++	"os"
++	"os/exec"
++	"path/filepath"
++	"strings"
++	"time"
++
++	"github.com/chenhg5/cc-connect/core"
++	_ "modernc.org/sqlite"
++)
++
++// Current CLI summaries are read-only. The CLI owns the conversation databases.
++func listCurrentSessions(workDir string) ([]core.AgentSessionInfo, bool, error) {
++	home, err := os.UserHomeDir()
++	if err != nil {
++		return nil, false, err
++	}
++	path := filepath.Join(home, ".gemini", "antigravity-cli", "conversation_summaries.db")
++	if _, err := os.Stat(path); os.IsNotExist(err) {
++		return nil, false, nil
++	}
++	db, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: filepath.ToSlash(path)}).String()+"?mode=ro")
++	if err != nil {
++		return nil, true, err
++	}
++	defer db.Close()
++	rows, err := db.Query(`SELECT conversation_id,title,step_count,CAST(last_modified_time AS TEXT),workspace_uris FROM conversation_summaries WHERE parent_conversation_id='' ORDER BY last_modified_time DESC`)
++	if err != nil {
++		return nil, true, err
++	}
++	defer rows.Close()
++	abs, _ := filepath.Abs(workDir)
++	var result []core.AgentSessionInfo
++	for rows.Next() {
++		var id, title, stamp, workspaces string
++		var count int
++		if err := rows.Scan(&id, &title, &count, &stamp, &workspaces); err != nil {
++			return nil, true, err
++		}
++		var uris []string
++		if json.Unmarshal([]byte(workspaces), &uris) != nil {
++			continue
++		}
++		match := false
++		for _, raw := range uris {
++			u, err := url.Parse(raw)
++			if err == nil && u.Scheme == "file" && filepath.Clean(u.Path) == filepath.Clean(abs) {
++				match = true
++			}
++		}
++		if !match {
++			continue
++		}
++		var modified time.Time
++		for _, format := range []string{time.RFC3339Nano, "2006-01-02 15:04:05.999999999-07:00", "2006-01-02 15:04:05.999999999Z07:00", "2006-01-02 15:04:05.999999999"} {
++			if parsed, e := time.Parse(format, stamp); e == nil {
++				modified = parsed
++				break
++			}
++		}
++		result = append(result, core.AgentSessionInfo{ID: id, Summary: title, MessageCount: count, ModifiedAt: modified})
++	}
++	return result, true, rows.Err()
++}
++
++func (a *Agent) deleteCurrentSession(ctx context.Context, id string) (bool, error) {
++	sessions, current, err := listCurrentSessions(a.workDir)
++	if err != nil || !current {
++		return false, err
++	}
++	for _, s := range sessions {
++		if s.ID == id {
++			ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
++			defer cancel()
++			args := append(append([]string{}, a.cliExtraArgs...), "conversations", "clean", "--yes", id)
++			cmd := exec.CommandContext(ctx, a.cmd, args...)
++			cmd.Dir = a.workDir
++			if out, err := cmd.CombinedOutput(); err != nil {
++				return true, fmt.Errorf("antigravity: clean conversation: %w: %s", err, strings.TrimSpace(string(out)))
++			}
++			return true, nil
++		}
++	}
++	return false, nil
++}
+--- /dev/null
++++ b/agent/antigravity/history_current_test.go
+@@ -0,0 +1,28 @@
++package antigravity
++
++import (
++	"database/sql"
++	"os"
++	"path/filepath"
++	"testing"
++)
++
++func TestCurrentHistory_FiltersWorkspaceAndReadsNativeTitle(t *testing.T) {
++	home := t.TempDir()
++	t.Setenv("HOME", home)
++	dir := filepath.Join(home, ".gemini", "antigravity-cli")
++	os.MkdirAll(dir, 0700)
++	db, err := sql.Open("sqlite", filepath.Join(dir, "conversation_summaries.db"))
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer db.Close()
++	_, err = db.Exec(`CREATE TABLE conversation_summaries(conversation_id TEXT,title TEXT,step_count INTEGER,last_modified_time TEXT,workspace_uris TEXT,parent_conversation_id TEXT);INSERT INTO conversation_summaries VALUES('ours','our title',4,'2026-11-30T08:00:00Z','["file:///tmp/ours"]',''),('foreign','private',2,'2026-11-30T08:00:00Z','["file:///tmp/foreign"]','')`)
++	if err != nil {
++		t.Fatal(err)
++	}
++	rows, current, err := listCurrentSessions("/tmp/ours")
++	if err != nil || !current || len(rows) != 1 || rows[0].ID != "ours" || rows[0].Summary != "our title" {
++		t.Fatalf("rows=%+v current=%v err=%v", rows, current, err)
++	}
++}

@@ -1,6 +1,7 @@
 """HTTP routes. Auth, sockets and framing belong to serve.py, not here."""
 import base64
 import binascii
+import json
 import re
 import threading
 import urllib.parse
@@ -15,7 +16,7 @@ from reminder_core.model_fallback import ModelFallback
 from reminder_core.dashboard import execution_metrics
 from reminder_core.timeline import build as build_timeline
 from reminder_core import capabilities as caps
-from .pages import LOGIN_PAGE, login_page, local_window_destination
+from .pages import LOGIN_PAGE, login_page, local_window_destination, login_destination
 from .assets import serve_asset, version_links
 from .state import page_state
 from . import agent_chat, agent_avatars, agent_events
@@ -83,6 +84,16 @@ def capability_context(server):
 
 
 def get(handler, path):
+    if path == '/api/agents/hakimi/windows' or path.startswith('/api/agents/hakimi/windows/'):
+        from .local_window_routes import handle
+        return handle(handler, path, agent_id='hakimi',prefix='/api/agents/hakimi/windows')
+
+    if path == '/api/agents/daxiaojie/capabilities':
+        catalog = json.loads((BASE / 'agent-capabilities.json').read_text(encoding='utf-8'))
+        return handler.reply(200, catalog, headers={'Cache-Control': 'no-store'})
+    if path in ('/api/location', '/location-provider', '/location-update'):
+        from .location_routes import get as location_get
+        return location_get(handler, path)
     if path == "/api/local-windows" or path.startswith("/api/local-windows/"):
         from .local_window_routes import handle
         return handle(handler, path)
@@ -126,10 +137,12 @@ def get(handler, path):
                 headers={'Content-Security-Policy': VISUAL_CSP if item['kind'] in ('diagram', 'chart') else CONTENT_CSP, 'Referrer-Policy': 'no-referrer'})
         return handler.reply(200, standalone(item).encode(), 'text/html; charset=utf-8')
     if path == "/login":
-        identity=urllib.parse.parse_qs(urllib.parse.urlsplit(handler.path).query).get('window',[''])[0]
+        query=urllib.parse.parse_qs(urllib.parse.urlsplit(handler.path).query)
+        identity=query.get('window',[''])[0]
+        location=query.get('location',[''])[0]
         if handler.authenticated():
-            return handler.redirect(local_window_destination(identity))
-        return handler.reply(200, login_page(window_id=identity).encode(), "text/html; charset=utf-8")
+            return handler.redirect(login_destination(identity, location))
+        return handler.reply(200, login_page(window_id=identity, location=location).encode(), "text/html; charset=utf-8")
     if path in ('/api/fish/state','/api/fish/history'):
         try:return handler.reply(200, fish_request(path.rsplit('/',1)[-1], service=handler.server.fish_service()))
         except RuntimeError as exc:return handler.reply(503, {'error':str(exc)})
@@ -138,7 +151,7 @@ def get(handler, path):
         # Agent chats use the same owner login as the rest of the workbench.
         parts = path[len('/api/agents'):].strip('/').split('/')
         if not parts or parts == ['']:
-            return handler.reply(200, {'agents': agent_chat.list_agents(hide_bailong=handler.server.local_windows().enabled), 'features': {'local_windows': handler.server.local_windows().enabled}})
+            return handler.reply(200, {'agents': agent_chat.list_agents(hide_bailong=handler.server.local_windows().enabled), 'features': {'local_windows': handler.server.local_windows().enabled, 'local_window_agents': list(handler.server.local_windows().assistants) if handler.server.local_windows().enabled else []}})
         try:
             if len(parts) == 2 and parts[1] == 'avatar':
                 info = agent_chat.agent(parts[0])
@@ -158,6 +171,8 @@ def get(handler, path):
                     headers={'Cache-Control': 'private, max-age=31536000, immutable'})
             if len(parts) == 2 and parts[1] == 'state':
                 return handler.reply(200, agent_chat.state(parts[0], title_lookup=handler.server.application.history.native_names))
+            if len(parts) == 2 and parts[1] == 'quota':
+                return handler.reply(200, agent_chat.quota(parts[0]))
             if len(parts) == 2 and parts[1] == 'events':
                 if agent_chat.agent(parts[0]).get('text_only'):
                     return handler.reply(404, {'error': '文本箱使用飞书历史同步'})
@@ -280,6 +295,9 @@ def get(handler, path):
              "/chat-artifacts.js": ("chat-artifacts.js", "application/javascript; charset=utf-8"),
              "/chat-artifacts.css": ("chat-artifacts.css", "text/css; charset=utf-8"),
              "/app.js": ("app.js", "application/javascript; charset=utf-8"),
+             "/user-location.js": ("user-location.js", "application/javascript; charset=utf-8"),
+             "/location-provider.js": ("location-provider.js", "application/javascript; charset=utf-8"),
+             "/location-update.css": ("location-update.css", "text/css; charset=utf-8"),
              "/inspection-inputs.js": ("inspection-inputs.js", "application/javascript; charset=utf-8"),
              "/inspection-inputs.css": ("inspection-inputs.css", "text/css; charset=utf-8"),
              "/navigation.js": ("navigation.js", "application/javascript; charset=utf-8"),
@@ -298,6 +316,7 @@ def get(handler, path):
              "/brand.svg": ("brand.svg", "image/svg+xml"),
              "/brand.png": ("brand.png", "image/png"),
              "/inbox-avatar.png": ("inbox-avatar.png", "image/png"),
+             "/hakimi-avatar.png": ("hakimi-avatar.png", "image/png"),
              "/inbox-avatar.svg": ("inbox-avatar.svg", "image/svg+xml"),
              "/tank": ("tank.html", "text/html; charset=utf-8"),
              "/tank.css": ("tank.css", "text/css; charset=utf-8"),
@@ -310,6 +329,8 @@ def get(handler, path):
              "/local-windows.js": ("local-windows.js", "application/javascript; charset=utf-8"),
              "/local-windows.css": ("local-windows.css", "text/css; charset=utf-8"),
              "/agent-chat.js": ("agent-chat.js", "application/javascript; charset=utf-8"),
+             "/agent-capabilities.js": ("agent-capabilities.js", "application/javascript; charset=utf-8"),
+             "/agent-capabilities.css": ("agent-capabilities.css", "text/css; charset=utf-8"),
              "/agent-chat.css": ("agent-chat.css", "text/css; charset=utf-8")}
     if path not in files:
         return handler.reply(404, {"error": "页面不存在"})
@@ -323,6 +344,13 @@ def get(handler, path):
 
 
 def post(handler, path, body):
+    if path == '/api/agents/hakimi/windows' or path.startswith('/api/agents/hakimi/windows/'):
+        from .local_window_routes import handle
+        return handle(handler, path, body, agent_id='hakimi',prefix='/api/agents/hakimi/windows')
+
+    if path.startswith('/api/location/'):
+        from .location_routes import post as location_post
+        return location_post(handler, path, body)
     if path == "/api/local-windows" or path.startswith("/api/local-windows/"):
         from .local_window_routes import handle
         return handle(handler, path, body)

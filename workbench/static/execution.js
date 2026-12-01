@@ -3,8 +3,14 @@
 (() => {
   let active = null, revision = 0, listRevision = 0, listBusy = false, detailBusy = false, searchTimer, lastMarkup = null;
   const text = value => typeof value === 'string' ? value : JSON.stringify(value, null, 2);
-  const seconds = value => value == null ? '未记录' : value < 60 ? `${value} 秒` : `${Math.floor(value / 60)} 分 ${Math.round(value % 60)} 秒`;
-  const stateBadge = row => badge(row.status, row.outcome_label || (row.status === 'incomplete' ? '缺少结束记录' : null));
+  const seconds = value => {
+    if (value == null) return '未记录';
+    if (value < 60) return `${value} 秒`;
+    const total = Math.round(value), hours = Math.floor(total / 3600);
+    const minutes = Math.floor(total % 3600 / 60);
+    return hours ? `${hours} 小时 ${minutes} 分` : `${minutes} 分 ${total % 60} 秒`;
+  };
+  const stateBadge = row => badge(row.outcome_status || row.status, row.outcome_label || (row.status === 'incomplete' ? '缺少结束记录' : null));
   const payload = (label, value, key) => value == null || value === '' ? '' : `<details class="evidence-data" data-evidence="${escapeHTML(key)}"><summary>${escapeHTML(label)}</summary><pre>${escapeHTML(text(value))}</pre></details>`;
 
   // An attempt that is "waiting for retry" and its retry are one execution in the list;
@@ -30,7 +36,7 @@
       if (request !== listRevision) return;
       const {rows} = foldRetries(data.records);
       $('#activity-count').textContent = data.total > data.records.length ? `最近 ${data.records.length} 次 / 共 ${data.total} 次 · 可筛选缩小范围` : `${data.total} 次执行`;
-      paint('#activity-body', rows.length ? rows.map(r => `<tr><td>${titleButton('record', r.id, r.title)}<p class="sub activity-summary">${r.retries ? `<span class="retry-note">重试 ${r.retries} 次</span>` : ''}${escapeHTML(r.error || r.summary || '等待执行结果')}</p></td><td data-label="执行方式">${escapeHTML(r.backend)} ${r.round ? `<span class="sub">第 ${r.round} 轮</span>` : ''}</td><td data-label="开始时间" class="numeric-date">${date(r.started_at)}</td><td data-label="用时">${r.status === 'running' ? '执行中' : seconds(r.duration_seconds)}</td><td data-label="状态">${stateBadge(r)}</td><td class="action-cell">${rowButton('record', r.id, '查看执行过程')}</td></tr>`).join('') : emptyRow(6, '暂无匹配的执行记录', '任务开始执行后，会在这里留下记录。'));
+      paint('#activity-body', rows.length ? rows.map(r => `<tr><td>${titleButton('record', r.id, r.title)}<p class="sub activity-summary">${r.retries ? `<span class="retry-note">重试 ${r.retries} 次</span>` : ''}${escapeHTML(r.error || r.summary || '等待执行结果')}</p></td><td data-label="执行方式">${escapeHTML(r.backend)} ${r.round ? `<span class="sub">第 ${r.round} 轮</span>` : ''}</td><td data-label="开始时间" class="numeric-date">${date(r.started_at)}${r.start_delay_seconds >= 60 ? `<p class="sub">较计划晚 ${seconds(r.start_delay_seconds)}</p>` : ''}</td><td data-label="用时">${r.status === 'running' ? '执行中' : seconds(r.duration_seconds)}</td><td data-label="状态">${stateBadge(r)}</td><td class="action-cell">${rowButton('record', r.id, '查看执行过程')}</td></tr>`).join('') : emptyRow(6, '暂无匹配的执行记录', '任务开始执行后，会在这里留下记录。'));
     } catch (error) {
       if (request === listRevision) { $('#activity-count').textContent = '读取失败'; paint('#activity-body', emptyRow(6, error.message, '请点击刷新重试。')); }
     } finally { if (request === listRevision){listBusy = false;$('#activity-refresh').disabled=false;$('#activity-refresh').textContent='刷新';} }
@@ -38,7 +44,7 @@
 
   function detailMarkup(r) {
     let html = `<div class="execution-heading">${stateBadge(r)}<span class="badge">${escapeHTML(r.backend)}</span></div><h3 class="detail-title">${escapeHTML(r.title)}</h3>`;
-    html += facts([['开始时间', date(r.started_at)], ['结束时间', r.finished_at ? date(r.finished_at) : r.status === 'running' ? '执行中' : '未记录'], ['实际用时', seconds(r.duration_seconds)], ['触发方式', r.trigger], ...(r.cwd ? [['工作目录', r.cwd]] : []), ['实际模型', r.model || '未记录'], ['费用', r.cost_usd == null ? '未记录' : `${r.cost_usd} USD`]]);
+    html += facts([...(r.requested_for ? [['计划时间', date(r.requested_for)]] : []), ...(r.start_delay_seconds >= 60 ? [['开始延迟', seconds(r.start_delay_seconds)]] : []), ['开始时间', date(r.started_at)], ['结束时间', r.finished_at ? date(r.finished_at) : r.status === 'running' ? '执行中' : '未记录'], ['实际用时', seconds(r.duration_seconds)], ['触发方式', r.trigger], ...(r.cwd ? [['工作目录', r.cwd]] : []), ['实际模型', r.model || '未记录'], ['费用', r.cost_usd == null ? '未记录' : `${r.cost_usd} USD`]]);
     html += section('本次目标', paragraph(r.goal));
     html += `<div class="detail-actions">${r.definition_id ? `<button class="button secondary compact" data-definition="${escapeHTML(r.definition_id)}">查看所属任务</button>` : `<button class="button secondary compact" data-auto-detail="${escapeHTML(r.task_id)}">查看 AI 任务</button>`}<button class="button secondary compact" data-record-copy="${escapeHTML(r.id)}">复制链接</button></div>`;
     if (r.can_stop) html += `<button class="button danger compact" data-record-stop="${escapeHTML(r.id)}">${r.kind === 'auto' ? '停止该 AI 任务' : '取消该任务'}</button>`;
@@ -100,7 +106,12 @@
     try { const id = $('#verification-id').value; await api('/api/activity/verify', {id,accepted:$('#verification-status').value==='accepted',evidence:$('#verification-evidence').value}); $('#verification-dialog').close(); await open(id); notice('验收依据已保存。'); }
     catch(error) { notice(error.message,true); } finally { button.disabled=false; }
   });
-  $('#detail-dialog').addEventListener('close', () => { active = null; ++revision; });
+  $('#detail-dialog').addEventListener('close', () => {
+    // A queued close event may arrive after the next detail has already opened.
+    if ($('#detail-dialog').open) return;
+    active = null;
+    ++revision;
+  });
   for (const id of ['activity-kind', 'activity-status']) $('#' + id).addEventListener('change', refreshList);
   $('#activity-search').addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(refreshList, 250); });
   $('#activity-refresh').addEventListener('click', ()=>refreshList(true));

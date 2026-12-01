@@ -47,7 +47,7 @@ class ExecutionService:
         if kind == 'work':
             sql = '''SELECT r.id,r.task_id,r.claim_token,r.status,r.started_at,r.finished_at,
                      r.result,r.error,r.cost_usd,t.title,t.action,t.params,t.origin,t.request_key,t.status AS task_status,
-                     t.claim_token AS active_claim_token,t.notify FROM work_runs r
+                     t.claim_token AS active_claim_token,t.notify,t.requested_for FROM work_runs r
                      JOIN work_tasks t ON t.id=r.task_id'''
         else:
             sql = '''SELECT r.*,t.title,t.prompt,t.cwd,t.status AS task_status,
@@ -80,6 +80,25 @@ class ExecutionService:
         model = result.get('model_used') if kind == 'work' else row.get('model')
         scan = kind == 'work' and inspection.is_inspection(row)
         summary = inspection.result_summary(result, row['status']) if scan else             str(result.get('summary') or result.get('text') or row.get('result') or '')[:500]
+        outcome_label = '本轮已结束' if kind == 'auto' and row['status'] == 'completed' else None
+        outcome_status = row['status']
+        if kind == 'work' and row['action'] == 'mcd' and isinstance(result.get('stores'), list):
+            from mcd_check import result_summary
+            summary = result_summary(result)
+        if kind == 'work' and row['status'] == 'completed':
+            if result.get('status') == 'skipped':
+                outcome_label, outcome_status = '已跳过', 'paused'
+            elif result.get('status') == 'uncertain':
+                outcome_label, outcome_status = '结果待确认', 'partial'
+            elif row['action'] == 'mcd' and isinstance(result.get('stores'), list):
+                if result.get('errors'):
+                    outcome_label, outcome_status = '部分完成', 'partial'
+                elif not result.get('successful_stores'):
+                    outcome_label = '门店未营业' if result['stores'] else '附近无门店'
+                    outcome_status = 'paused'
+                elif result.get('hit'):
+                    outcome_label = '发现优惠'
+        requested_for = row.get('requested_for') if kind == 'work' else None
         return public_data({
             'id': kind + ':' + row['id'], 'native_id': row['id'], 'kind': kind,
             'task_id': row['task_id'], 'title': inspection.display_title(row) if scan else row['title'],
@@ -87,12 +106,14 @@ class ExecutionService:
             'started_at': row['started_at'], 'finished_at': row.get('finished_at'),
             'duration_seconds': elapsed(row['started_at'], row.get('finished_at')),
             'cost_usd': row.get('cost_usd'), 'model': model,
-            'backend': 'Claude Code' if kind == 'auto' else {'query': '公开来源查询', 'scan': '事项扫描', 'notify': '定时通知'}.get(row['action'], row['action']),
+            'backend': 'Claude Code' if kind == 'auto' else {'query': '公开来源查询', 'scan': '事项扫描', 'notify': '定时通知', 'mcd': '麦当劳优惠检查', 'location': '城市定位（已移除）'}.get(row['action'], row['action']),
             'round': row.get('round'), 'error': row.get('error') or '',
             'summary': summary,
             'can_stop': row['status'] == 'running' and row['task_status'] == 'running' and
                 (row['round'] == row['active_round'] if kind == 'auto' else row['claim_token'] == row['active_claim_token']),
-            'outcome_label': '本轮已结束' if kind == 'auto' and row['status'] == 'completed' else None,
+            'outcome_label': outcome_label, 'outcome_status': outcome_status,
+            'requested_for': requested_for,
+            'start_delay_seconds': elapsed(requested_for, row['started_at']) if requested_for else None,
         })
 
     def list(self, kind='all', status='all', query='', limit=200):
@@ -227,6 +248,8 @@ class ExecutionService:
         work_result = work_result if isinstance(work_result, dict) else {}
         params = decode(row.get('params'))
         params = params if isinstance(params, dict) else {}
+        if kind == 'work' and row['action'] == 'mcd' and isinstance(work_result.get('stores'), list):
+            work_result = work_result | {'summary': result['summary']}
         result['result'] = public_data(work_result if kind == 'work' else row['result'])
         result['notifications'] = public_data(notifications)
         origins = {'manual': '用户创建', 'web': '工作台', 'schedule': '计划调度', 'scan': '扫描安排', 'capability': '能力请求'}

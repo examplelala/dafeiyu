@@ -64,6 +64,8 @@ class TaskRepository:
                     lease_until TEXT,error TEXT NOT NULL DEFAULT '',created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
                 CREATE INDEX IF NOT EXISTS idx_work_due ON work_tasks(status,execute_at);
                 CREATE INDEX IF NOT EXISTS idx_notifications_due ON work_notifications(status,available_at);
+                CREATE TABLE IF NOT EXISTS mcd_deal_state (
+                    config_key TEXT PRIMARY KEY, active TEXT NOT NULL, updated_at TEXT NOT NULL);
             """)
             columns = {r["name"] for r in db.execute("PRAGMA table_info(work_runs)")}
             if "raw_output" not in columns:
@@ -89,6 +91,12 @@ class TaskRepository:
                     db.execute("UPDATE task_schedules SET enabled=0 WHERE id='nightly-scan'")
                 db.execute("DELETE FROM settings WHERE key='enabled'")
             db.execute("UPDATE task_schedules SET title='检查待办' WHERE id='nightly-scan' AND title='每日开放事项检查'")
+            # Retire city-level IP location. Device fixes and finished runs are unaffected.
+            db.execute("DELETE FROM task_schedules WHERE action='location'")
+            db.execute("UPDATE work_tasks SET status='cancelled',version=version+1,updated_at=?,"
+                       "error='城市级 IP 定位已移除' WHERE action='location' "
+                       "AND status IN ('pending','ready','running','retry','paused')", (now(),))
+            db.execute("DROP TABLE IF EXISTS user_area")
             # Historical records are indexed without publishing historical feedback.
             db.execute('''INSERT OR IGNORE INTO runtime_runs
                 (id,backend,task_id,status,result,error,cost_usd,started_at,finished_at)
@@ -267,6 +275,37 @@ class TaskRepository:
         return {"id": schedule_id, "title": title.strip(), "times": times,
                 "next_at": due.isoformat(timespec="seconds")}
 
+    def create_mcd_schedule(self, config=None, times=('10:50',), stamp=None):
+        """Install the one nearby-beef check idempotently, without resetting its state."""
+        from mcd_check import validate_config
+        explicit_config = config is not None
+        config = validate_config(config)
+        times = parse_times(times)
+        stamp = stamp or dt.datetime.now(TZ)
+        due = next_slot(stamp, times).isoformat(timespec='seconds')
+        identity = 'mcd-nearby-beef'
+        title = '麦当劳附近牛肉优惠（低于24元）'
+        with self.store.connect() as db:
+            db.execute('INSERT OR IGNORE INTO task_schedules '
+                       '(id,title,action,params,next_at,daily_hour,daily_times,enabled) VALUES(?,?,?,?,?,?,?,1)',
+                       (identity, title, 'mcd', json.dumps({'mcd': config}, ensure_ascii=False),
+                        due, int(times[0][:2]), json.dumps(times)))
+            row = db.execute('SELECT * FROM task_schedules WHERE id=?', (identity,)).fetchone()
+            if row['action'] != 'mcd' or (explicit_config and json.loads(row['params']) != {'mcd': config}):
+                raise ValueError('已有麦当劳计划使用不同配置，请先核对')
+            return dict(row)
+
+    def use_mcd_phone_location(self):
+        from mcd_check import validate_config
+        with self.store.connect() as db:
+            row = db.execute("SELECT * FROM task_schedules WHERE id='mcd-nearby-beef' AND action='mcd'").fetchone()
+            if row is None:
+                raise ValueError('请先创建麦当劳检查计划')
+            params = json.loads(row['params'])
+            params['mcd'] = validate_config(params['mcd'] | {'location_mode': 'mobile'})
+            db.execute('UPDATE task_schedules SET params=? WHERE id=?', (json.dumps(params), row['id']))
+        return dict(row) | {'params': json.dumps(params)}
+
     def materialize_schedules(self, stamp):
         value = stamp.isoformat(timespec="seconds")
         count = 0
@@ -278,8 +317,8 @@ class TaskRepository:
                 latest = latest_slot(stamp, times)
                 key = row["id"] + ":" + latest.isoformat()
                 task_id = str(uuid.uuid4())
-                max_attempts = 2 if row["action"] in ("query", "scan") else 1
-                notify = 1 if row["action"] == "notify" else 0
+                max_attempts = 2 if row["action"] in ("query", "scan", "mcd") else 1
+                notify = 1 if row["action"] in ("notify", "mcd") else 0
                 db.execute("INSERT OR IGNORE INTO work_tasks(id,request_key,request_hash,title,action,params,execute_at,requested_for,expires_at,status,notify,origin,max_attempts,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,'pending',?,'schedule',?,?,?)",
                            (task_id, key, key, row["title"], row["action"], row["params"], value, latest.isoformat(),
                             (stamp + dt.timedelta(hours=24)).isoformat(), notify, max_attempts, value, value))
@@ -345,7 +384,6 @@ class TaskRepository:
 
     def finish(self, task, result, status, text=None, retry_at=None, stamp=None):
         stamp = (stamp or dt.datetime.now(TZ)).isoformat(timespec="seconds")
-        payload = json.dumps(result.payload, ensure_ascii=False)
         with self.store.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             current = db.execute("SELECT * FROM work_tasks WHERE id=?", (task["id"],)).fetchone()
@@ -359,6 +397,22 @@ class TaskRepository:
                 item = db.execute("SELECT status FROM items WHERE item_id=?", (current["item_id"],)).fetchone()
                 valid = bool(item and item["status"] == "open")
             recorded_status = status if valid else "cancelled"
+            if valid and status == 'completed' and task['action'] == 'mcd' and result.payload.get('status') != 'skipped':
+                from dataclasses import replace
+                from mcd_check import notification, result_summary
+                from mcd_check import state_key
+                config_key = state_key(result.payload['config'])
+                previous = db.execute('SELECT active FROM mcd_deal_state WHERE config_key=?', (config_key,)).fetchone()
+                decided, active = notification(result.payload, json.loads(previous[0]) if previous else {})
+                decided['summary'] = result_summary(decided)
+                result = replace(result, payload=decided)
+                # State and the result event share this transaction. Preview/manual
+                # runs with notify=False must not consume tomorrow's notification.
+                if task['notify']:
+                    db.execute('INSERT INTO mcd_deal_state(config_key,active,updated_at) VALUES(?,?,?) '
+                               'ON CONFLICT(config_key) DO UPDATE SET active=excluded.active,updated_at=excluded.updated_at',
+                               (config_key, json.dumps(active, ensure_ascii=False), stamp))
+            payload = json.dumps(result.payload, ensure_ascii=False)
             db.execute("UPDATE work_runs SET status=?,finished_at=?,result=?,error=?,cost_usd=?,raw_output=? WHERE id=?",
                        (recorded_status, stamp, payload, result.error, result.cost_usd, result.raw_output, task["run_id"]))
             key = 'work:' + task['run_id']

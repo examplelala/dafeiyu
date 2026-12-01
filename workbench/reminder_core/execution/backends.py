@@ -32,9 +32,9 @@ class ClaudeCodeBackend:
 def registry(executors=None, auto=None):
     result = BackendRegistry()
     if executors is not None:
-        for action in ('query', 'scan'):
-            result.register(BackendCapabilities(action, read_only=action == 'query',
-                recovery='restart' if action == 'query' else 'reconcile'), BusinessBackend(action, executors))
+        for action in ('query', 'scan', 'mcd'):
+            result.register(BackendCapabilities(action, read_only=action != 'scan',
+                recovery='reconcile' if action == 'scan' else 'restart'), BusinessBackend(action, executors))
     if auto is not None:
         result.register(BackendCapabilities('claude-code', streaming=True,
             cancellation='terminate-process', recovery='resume-session'), ClaudeCodeBackend(auto))

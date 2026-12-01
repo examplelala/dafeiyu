@@ -12,6 +12,8 @@ import uuid
 def execution_feedback(task, result):
     if not task['notify']:
         return None
+    if task['action'] == 'mcd':
+        return fish_notification(result.payload.get('message'), reminder=False) if result.ok and result.payload.get('hit') else None
     if task['action'] == 'notify' and result.ok:
         return fish_notification(result.payload['text'])
     labels = {'found': '查到相关信息', 'not_found': '所查来源未发现相关信息',
@@ -40,11 +42,13 @@ def compose_result(facts):
     else:
         kind = 'reminder' if task['action'] == 'notify' else 'feedback'
         channels = CommunicationPolicy().channels(kind, task['notify'])
+        if task['action'] == 'mcd' and (status != 'completed' or not result.get('hit')):
+            channels = ('web',)
         if task['action'] == 'scan':
             channels = ('web', 'desktop', 'feishu')
         text = execution_feedback(task, ExecutionResult(status == 'completed', result, facts.get('error', '')))
         if not text:
-            text = ('检查结束：' if task['action'] == 'scan' else '执行结果：') + task['title']
+            text = result.get('summary') or ('检查结束：' if task['action'] == 'scan' else '执行结果：') + task['title']
             if facts.get('error'):
                 text += '。' + facts['error'][:250]
     return MessageIntent(key='result:' + (task['id'] if not auto else facts['run_id']), kind=kind,
@@ -57,6 +61,8 @@ def compose_result(facts):
 def project_notification(db, facts, message_id):
     task = facts['task']
     if facts.get('backend') == 'claude-code' or not task.get('notify'):
+        return
+    if task['action'] == 'mcd' and (facts['status'] != 'completed' or not facts['result'].get('hit')):
         return
     key = str(uuid.uuid5(uuid.NAMESPACE_URL, 'task-result:' + task['id']))
     identifier = str(uuid.uuid5(uuid.NAMESPACE_URL, 'notification:' + message_id))

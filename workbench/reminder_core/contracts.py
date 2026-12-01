@@ -52,14 +52,14 @@ def task_request(data, stamp=None, internal=False):
     fields = {"title", "action", "question", "sources", "text", "execute_at", "expires_at",
               "notify", "item_id", "request_key", "max_attempts", "apply"}
     if internal:
-        fields |= {"overrides", "use_default"}
+        fields |= {"overrides", "use_default", "mcd"}
     if set(data) - fields:
         raise ValueError("任务包含未知字段")
     title = data.get("title", "")
     if not isinstance(title, str) or not 1 <= len(title.strip()) <= 300:
         raise ValueError("请提供不超过 300 字的任务标题")
     action = data.get("action", "query")
-    if action not in (("query", "notify", "scan") if internal else ("query", "notify")):
+    if action not in (("query", "notify", "scan", "mcd") if internal else ("query", "notify")):
         raise ValueError("任务类型应为 query 或 notify")
     requested = parse_time(data["execute_at"]) if data.get("execute_at") else stamp
     if requested < stamp - dt.timedelta(minutes=1):
@@ -73,7 +73,7 @@ def task_request(data, stamp=None, internal=False):
         raise ValueError("notify 必须为布尔值")
     if action == "notify" and not notify:
         raise ValueError("通知任务必须启用发送")
-    attempts = data.get("max_attempts", 2 if action in ("query", "scan") else 1)
+    attempts = data.get("max_attempts", 2 if action in ("query", "scan", "mcd") else 1)
     if type(attempts) is not int or not 1 <= attempts <= 3:
         raise ValueError("重试次数应为 1–3")
     params = {}
@@ -98,6 +98,9 @@ def task_request(data, stamp=None, internal=False):
         if not isinstance(text, str) or not 1 <= len(text.strip()) <= 6000:
             raise ValueError("请填写通知内容")
         params = {"text": text}
+    elif action == "mcd":
+        from mcd_check import validate_config
+        params = {"mcd": validate_config(data.get('mcd'))}
     else:
         if type(data.get("apply", True)) is not bool:
             raise ValueError("apply 必须为布尔值")

@@ -5,8 +5,8 @@ const sections=[...document.querySelectorAll('.agent-view[data-agent]')];
 if(!sections.length)return;
 const token=document.querySelector('meta[name=reminder-token]').content;
 
-function markdown(content){
-  if(window.ChatMarkdown)return ChatMarkdown.render(content,{complete:false});
+function markdown(content,complete=false,visuals=true){
+  if(window.ChatMarkdown)return ChatMarkdown.render(content,{complete,visuals});
   const body=document.createElement('div');body.className='markdown-body';
   if(!window.marked||!window.DOMPurify){body.textContent=content;return body;}
   const fragment=DOMPurify.sanitize(marked.parse(content,{gfm:true,breaks:true}),{
@@ -51,10 +51,26 @@ async function prepareImage(file){
 
 function el(tag,className,text){const node=document.createElement(tag);if(className)node.className=className;if(text!==undefined)node.textContent=text;return node;}
 
+// A workbench process started before custom-avatar support omits ?v= from the
+// avatar URL and still returns the Feishu bot photo. Until the next restart,
+// load the bundled image once through the read-only file API and reuse its blob.
+const HAKIMI_BUNDLED_SOURCE='/api/files/content?path='+encodeURIComponent('F:\\dafeiyu\\workbench\\static\\hakimi-avatar.png');
+let hakimiBundledAvatar=null;
+function legacyHakimi(info){return info.id==='hakimi'&&!!info.avatar_url&&!info.avatar_url.includes('?v=');}
+function bundledHakimi(info){
+  if(!hakimiBundledAvatar)hakimiBundledAvatar=fetch(HAKIMI_BUNDLED_SOURCE).then(response=>{
+    if(!response.ok)throw Error('bundled avatar unavailable');
+    return response.blob();
+  }).then(blob=>URL.createObjectURL(blob)).catch(()=>info.avatar_url);
+  return hakimiBundledAvatar;
+}
+
 function avatar(info,className,size){
   const node=el('span',className,info.name.slice(0,1));node.setAttribute('aria-hidden','true');
   if(info.avatar_url){
-    const img=document.createElement('img');img.src=info.avatar_url;img.alt='';img.width=size;img.height=size;img.decoding='async';
+    const img=document.createElement('img');img.alt='';img.width=size;img.height=size;img.decoding='async';
+    if(legacyHakimi(info))bundledHakimi(info).then(src=>{img.src=src;});
+    else img.src=info.avatar_url;
     img.addEventListener('error',()=>img.remove(),{once:true});node.append(img);
   }
   return node;
@@ -63,6 +79,7 @@ function avatar(info,className,size){
 // Each assistant gets its own role line so switching feels like talking to someone else.
 const PERSONA={
   bailong:{role:'Codex · 工程助手',empty:'白龙在这里。交给它一段代码、一个脚本或一次排查吧。'},
+  hakimi:{role:'Antigravity · 哈基米',empty:'哈基米在这里。说说要推进什么。'},
   daxiaojie:{role:'Claude Code · 主力助手',empty:'大小姐在这里。说说今天要推进什么。'},
   inbox:{role:'飞书文字 · 不接入 AI',empty:'在这里或飞书私聊中发送文字，两端都能查看和复制。'}
 };
@@ -131,7 +148,7 @@ function buildView(root,info){
     attachments:$('[data-attachments]'),attach:$('[data-attach]'),file:$('[data-file]')};
 }
 
-function renderCard(view,card){
+function renderCard(view,card,complete=false){
   const node=el('div','agent-card');node.dataset.color=card.color||'blue';
   if(card.title){
     const head=el('div','agent-card-head');
@@ -140,7 +157,7 @@ function renderCard(view,card){
   }
   if(card.markdown&&card.markdown.trim()){
     const body=el('div','agent-card-body');
-    body.append(markdown(card.markdown));
+    body.append(markdown(card.markdown,complete));
     node.append(body);
   }
   const buttons=(card.buttons||[]).filter(b=>!b.disabled);
@@ -158,42 +175,72 @@ function renderCard(view,card){
   return node;
 }
 
-function renderRow(view,row){
+function renderFooter(lines,info){
+  if(!Array.isArray(lines)||!lines.length)return null;
+  const node=el('p','agent-reply-footer');node.dataset.agentFooter=info.id;
+  const rendered=lines.slice();
+  let quotaIndex=-1;
+  if(info.id==='hakimi'&&window.WorkbenchQuota?.text){
+    quotaIndex=Math.max(0,rendered.length-1);
+    rendered.splice(quotaIndex,0,window.WorkbenchQuota.text);
+    node.title=window.WorkbenchQuota.title||'';
+  }
+  rendered.forEach((line,index)=>{
+    if(index)node.append(document.createElement('br'));
+    node.append(el('span','agent-reply-footer-line'+(index===quotaIndex?' agent-reply-footer-quota-line':''),line));
+  });
+  return node;
+}
+
+function renderRow(view,row,{body:customBody,complete=false,copy=true}={}){
   const user=row.sender==='user';
   const node=el('article','agent-msg'+(user?' user':'')+(row.parent&&!user?' reply':''));
   const who=user?'你':view.info.name;
   if(!user)node.append(avatar(view.info,'agent-message-avatar',34));
   const content=el('div','agent-msg-content');content.append(el('small',null,who+(row.time?' · '+row.time:'')+(row.delivery?' · '+row.delivery:'')));
-  if(row.type==='text'){
+  let footerTarget=null;
+  if(customBody){content.append(customBody);footerTarget=content;}
+  else if(row.type==='text'){
     if(row.text||!(row.images||row.previews||[]).length){
-      const body=user||view.info.text_only?el('p','agent-text',row.text||''):markdown(row.text||'');
-      body.classList.add('agent-text');content.append(body);
+      const body=user&&!view.info.text_only?el('p','agent-text',row.text||''):markdown(row.text||'',view.info.text_only||complete,!view.info.text_only);
+      body.classList.add('agent-text');content.append(body);footerTarget=body;
     }
   }
-  else if(row.type==='card'&&row.card)content.append(renderCard(view,row.card));
-  else content.append(el('div','agent-text',row.text||'该消息请在飞书中查看'));
+  else if(row.type==='card'&&row.card){
+    const card=renderCard(view,row.card,complete);content.append(card);
+    footerTarget=card.querySelector('.agent-card-body>.markdown-body')||card.querySelector('.agent-card-body')||card;
+  }
+  else {const body=el('div','agent-text',row.text||'该消息请在飞书中查看');content.append(body);footerTarget=body;}
   const sources=(row.previews||[]).concat((row.images||[]).map(key=>'/api/agents/'+view.info.id+'/images/'+encodeURIComponent(row.id)+'/'+encodeURIComponent(key)));
   if(sources.length){
     const gallery=el('div','agent-images');
     for(const src of sources){
       const link=document.createElement('a');link.href=src;link.target='_blank';link.rel='noopener';
       const img=document.createElement('img');img.src=src;img.alt='图片';img.loading='lazy';img.decoding='async';
-      img.addEventListener('error',()=>{link.replaceWith(el('span','agent-image-missing','图片暂时无法显示，可在飞书中查看'));},{once:true});
+      img.addEventListener('error',()=>{link.replaceWith(el('span','agent-image-missing',view.imageMissing||'图片暂时无法显示，可在飞书中查看'));},{once:true});
       link.append(img);gallery.append(link);
     }
     content.append(gallery);
   }
-  if(!user||view.info.text_only){
+  if(row.footer){const footer=renderFooter(row.footer,view.info);if(footer)(footerTarget||content).append(footer);}
+  if(copy&&(!user||view.info.text_only)){
     const text=row.type==='card'&&row.card?[row.card.title,row.card.markdown].filter(Boolean).join('\n\n'):row.text;
-    window.ChatActions?.attach(content.querySelector(':scope>.agent-text,:scope>.agent-card')||content,text);
+    const target=row.footer&&footerTarget?footerTarget:(content.querySelector(':scope>.agent-text,:scope>.agent-card')||content);
+    window.ChatActions?.attach(target,text);
     if(view.info.text_only)content.querySelector('.chat-copy')?.setAttribute('aria-label','复制文字');
   }
   node.append(content);
   return node;
 }
 
+// Local windows share the phone channel's messages, theme and reply actions.
+window.AgentChatMessages={render:renderRow};
+
 function init(root,info){
   const view=buildView(root,info);
+  if(info.id==='daxiaojie'&&window.WorkbenchAgents?.features?.local_windows){
+    for(const button of [view.sessionsOpen,view.sessionsToggle,view.newQuick]){button.hidden=true;button.classList.add('lw-replaced-control');}
+  }
   let busy=false,sessionKey='',polling=null,rows=[],source=null,streamCursor=0,snapshotCursor=-1;
   const changes=new Map(),pending=new Map();
   const draftKey='dafeiyu.agent.'+info.id+'.draft';
@@ -208,7 +255,7 @@ function init(root,info){
       chip.append(img,remove);view.attachments.append(chip);
     });
     if(preparing)view.attachments.append(el('span','agent-attachment-loading','正在处理图片…'));
-    view.attach.disabled=busy||attachments.length+preparing>=MAX_IMAGES;
+    view.attach.disabled=view.pendingSetup||busy||attachments.length+preparing>=MAX_IMAGES;
   }
   async function addFiles(files){
     if(info.text_only){showError('文本箱只发送文字');return false;}
@@ -229,8 +276,8 @@ function init(root,info){
   view.form.addEventListener('dragleave',e=>{if(!view.form.contains(e.relatedTarget))view.form.classList.remove('dragging');});
   view.form.addEventListener('drop',e=>{view.form.classList.remove('dragging');if(e.dataTransfer?.files?.length){e.preventDefault();addFiles(e.dataTransfer.files);}});
   function updateComposer(){
-    view.send.disabled=busy||preparing>0||(!view.input.value.trim()&&!attachments.length);
-    view.attach.disabled=busy||attachments.length+preparing>=MAX_IMAGES;
+    view.send.disabled=view.pendingSetup||busy||preparing>0||(!view.input.value.trim()&&!attachments.length);
+    view.attach.disabled=view.pendingSetup||busy||attachments.length+preparing>=MAX_IMAGES;
     view.send.setAttribute('aria-busy',String(busy));
     view.send.textContent=busy?'发送中…':'发送 ↗';
     view.input.style.height='auto';const minimum=parseFloat(getComputedStyle(view.input).minHeight)||56;
@@ -314,7 +361,7 @@ function init(root,info){
     view.sessions.replaceChildren();
     const current=(data.sessions||[]).find(session=>session.active);
     view.sessionChip.hidden=!current;
-    if(current){view.sessionChip.textContent=current.name;view.sessionChip.title='当前会话：'+current.name;}
+    if(current){const name=current.name||'当前会话';view.sessionChip.textContent=name.length>18?name.slice(0,18)+'…':name;view.sessionChip.title='当前会话：'+name;}
     if(!data.available||!data.sessions.length){
       view.sessions.append(el('p',null,'暂未发现 cc-connect 会话记录。'));
       return;}
@@ -428,6 +475,9 @@ function init(root,info){
   async function refreshState(){
     const data=await api('/api/agents/'+info.id+'/state');
     view.openUrl=data.open_url;view.info.name=data.name||view.info.name;
+    view.pendingSetup=data.pending_setup===true;view.open.disabled=view.pendingSetup;view.newSession.disabled=view.pendingSetup;view.newQuick.disabled=view.pendingSetup;
+    updateComposer();
+    if(view.pendingSetup){view.connection.textContent='飞书入口等待绑定，可先使用独立窗口。';return;}
     if(info.text_only)return;
     renderSessions(data);
     if(!source||source.readyState!==EventSource.OPEN)view.connection.textContent=data.available?'正在连接消息同步…':'尚未发现 cc-connect 会话，仍可直接发送消息。';
@@ -449,7 +499,55 @@ function init(root,info){
     if(info.text_only)view.connection.textContent='文字已同步，每 3 秒自动更新。';
   }
 
+  function quotaReset(value){
+    const date=new Date(value);
+    if(!value||isNaN(date.getTime())||date.getUTCFullYear()<2000)return '按周刷新';
+    return new Intl.DateTimeFormat('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(date);
+  }
+  function applyQuota(data){
+    const groups=data&&data.supported!==false?data.groups||[]:[];
+    const group=groups.find(item=>/gemini/i.test(item.name||''))||groups[0]||{};
+    const bucket=(group.buckets||[]).find(item=>item.window==='weekly')||(group.buckets||[])[0];
+    if(!data||data.supported===false||data.error||!bucket){window.WorkbenchQuota=null;}
+    else{
+      const pct=Math.max(0,Math.min(100,Math.floor((Number(bucket.remaining)||0)*100)));
+      window.WorkbenchQuota={text:'Gemini 周额度剩 '+pct+'%',remaining:pct,reset:bucket.reset_time,title:'重置：'+quotaReset(bucket.reset_time)};
+    }
+    updateFooters();
+  }
+  function updateFooters(){
+    document.querySelectorAll('[data-agent-footer="hakimi"]').forEach(node=>{
+      const existing=node.querySelector('.agent-reply-footer-quota-line');
+      if(!window.WorkbenchQuota?.text){
+        if(existing){
+          const br=existing.previousSibling;
+          if(br&&br.nodeName==='BR')br.remove();
+          existing.remove();
+        }
+        node.title='';
+        return;
+      }
+      node.title=window.WorkbenchQuota.title||'';
+      if(existing){existing.textContent=window.WorkbenchQuota.text;return;}
+      const lines=node.querySelectorAll('.agent-reply-footer-line');
+      const path=lines[lines.length-1];
+      if(!path)return;
+      const quota=el('span','agent-reply-footer-line agent-reply-footer-quota-line',window.WorkbenchQuota.text);
+      path.before(document.createElement('br'),quota);
+    });
+  }
+  window.WorkbenchFooter={applyQuota,updateFooters};
+  let quotaBusy=false;
+  async function refreshQuota(){
+    if(quotaBusy)return;
+    quotaBusy=true;
+    try{applyQuota(await api('/api/agents/'+info.id+'/quota'));}
+    catch(e){applyQuota({supported:true,error:e.message});}
+    finally{quotaBusy=false;}
+  }
+
   async function refresh(afterSend=false){
+    if(info.id==='hakimi')refreshQuota();
     if(busy&&!afterSend)return;
     if(polling){if(!afterSend)return polling;await polling;}
     polling=Promise.all([refreshState(),refreshMessages()])

@@ -1,0 +1,57 @@
+/* Only the Daxiaojie header owns an entry; the dialog is shared by her windows. */
+.workbench-page .dax-capabilities-open{display:inline-grid;place-items:center;flex:none;width:40px;height:40px;min-height:40px;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--accent-strong);cursor:pointer;touch-action:manipulation}
+.workbench-page .dax-capabilities-open[hidden]{display:none!important}
+.workbench-page .dax-capabilities-open:hover{background:var(--accent-tint)}
+.dax-capabilities-open svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.dax-capabilities-dialog{padding:0;width:600px;max-width:calc(100vw - 28px);max-height:calc(100dvh - 32px);margin:auto;border:1px solid var(--line);border-radius:18px;background:var(--surface);color:var(--ink);box-shadow:0 20px 90px #25375426;overflow:hidden}
+.dax-capabilities-dialog[open]{display:flex;flex-direction:column}
+.dax-capabilities-dialog::backdrop{background:#18233438;backdrop-filter:blur(3px)}
+.dax-capabilities-head{display:flex;align-items:center;justify-content:space-between;gap:16px;flex:none;padding:17px 20px 14px;border-bottom:1px solid var(--line)}
+.dax-capabilities-head h2{font-size:17px;font-weight:600;margin:0}
+.dax-capabilities-head p{margin:5px 0 0;color:var(--muted);font-size:12px}
+.dax-capabilities-head .icon-button{flex:none;font-size:25px;line-height:1}
+.dax-capabilities-content{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:16px 20px;scrollbar-width:thin}
+.dax-capabilities-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}
+.dax-capability-tile{display:flex;align-items:center;gap:10px;min-width:0;min-height:76px;padding:11px 12px;border:1px solid var(--line);border-radius:11px;text-align:left;font:inherit;color:var(--ink);background:var(--surface);cursor:pointer;touch-action:manipulation}
+.dax-capability-tile:hover{border-color:color-mix(in srgb,var(--accent) 45%,var(--line));background:var(--accent-tint)}
+.dax-capability-tile-text{display:flex;flex-direction:column;gap:3px;min-width:0}
+.dax-capability-tile-name{font-size:12px;font-weight:500;line-height:1.55;overflow-wrap:anywhere}
+.dax-capability-count{font-size:10px;color:var(--muted);font-weight:400;white-space:nowrap;line-height:1.6}
+.dax-capability-icon{display:inline-grid;place-items:center;flex:none;width:32px;height:32px;border-radius:9px;background:var(--accent-tint);color:var(--accent-strong)}
+.dax-capability-icon svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.dax-capability-icon.is-brand{background:transparent}
+.dax-capability-brand{display:block;width:28px;height:28px;object-fit:contain}
+.dax-capability-icon[data-icon=feishu]{color:#3679c4;background:#edf5ff}
+.dax-capability-icon[data-icon=xiaohongshu],.dax-capability-icon[data-icon=netease-mail]{color:#c04b62;background:#fff0f3}
+.dax-capability-icon[data-icon=maps]{color:#38907d;background:#edf8f3}
+.dax-capability-icon[data-icon=travel],.dax-capability-icon[data-icon=mcd]{color:#ae7b28;background:#fff7e9}
+.dax-capability-icon[data-icon=workbench]{color:#9671b8;background:#f5f0fa}
+.dax-capabilities-back{display:inline-flex;align-items:center;min-height:32px;padding:3px 0;margin:0 0 9px;border:0;background:transparent;color:var(--accent-strong);font:inherit;font-size:12px;cursor:pointer;touch-action:manipulation}
+.dax-capability-detail-head{display:flex;align-items:center;gap:10px;margin:0 0 12px}
+.dax-capability-detail-head h3{font-size:14px;font-weight:600;margin:0}
+.dax-capability-detail-head>.dax-capability-count{margin-left:auto}
+.dax-capability-notes{border-top:1px solid var(--line);padding-top:10px;font-size:11px;color:var(--muted)}
+.dax-capability-notes summary{min-height:28px;cursor:pointer}
+.dax-capability-note{font-size:11px;line-height:1.7;color:var(--muted);margin:5px 0 0}
+.dax-capability-list{list-style:none;margin:0;padding:0}
+.dax-capability{padding:8px 0;border-top:1px solid color-mix(in srgb,var(--line) 65%,transparent)}
+.dax-capability-line{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+.dax-capability-name{font-size:13px;line-height:1.7;min-width:0;overflow-wrap:anywhere}
+.dax-capability-tags{display:flex;align-items:center;flex-wrap:wrap;justify-content:flex-end;gap:4px;flex:none}
+.dax-capability-source{font-size:10px;line-height:1.8;padding:0 5px;border-radius:4px;color:var(--muted);background:var(--accent-tint)}
+.dax-capability-status{font-size:11px;color:#8b692e}
+.dax-capability-description{font-size:11px;line-height:1.7;color:var(--muted);margin:2px 0 0;overflow-wrap:anywhere}
+.dax-capabilities-foot{flex:none;margin:0;padding:10px 20px 12px;border-top:1px solid var(--line);font-size:10px;line-height:1.7;color:var(--muted)}
+.dax-capabilities-message{font-size:13px;line-height:1.8;color:var(--muted);padding:22px 0}
+.dax-capabilities-message p{margin:0 0 12px}
+.chat-header-controls{display:contents}
+@media(min-width:1280px){
+ html.chat-focus body.workbench-page[data-view=daxiaojie] #chat-header-controls{position:fixed;right:16px;top:16px;z-index:66;display:flex;flex-direction:column;align-items:stretch;gap:8px;width:40px}
+ html.chat-focus body.workbench-page[data-view=daxiaojie] #chat-header-controls #chat-focus-toggle{position:static;order:0;margin:0}
+ html.chat-focus body.workbench-page[data-view=daxiaojie] #chat-header-controls #chat-focus-slot{position:static;order:1;width:auto;flex:none;margin:0}
+ html.chat-focus body.workbench-page[data-view=daxiaojie] #chat-header-controls .dax-window-actions{position:static;order:1;margin:0;gap:8px}
+ html.chat-focus body.workbench-page[data-view=daxiaojie] #chat-header-controls .dax-capabilities-open{position:static;order:2;margin:0}
+}
+@media(max-width:600px){.workbench-page .dax-capabilities-open{width:32px;height:36px;min-height:36px;padding:7px}.dax-capabilities-head{padding:15px 16px 12px}.dax-capabilities-content{padding:14px 16px}.dax-capabilities-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.dax-capability-tile{gap:8px;padding:10px;min-height:72px}.dax-capability-icon{width:28px;height:28px;border-radius:8px}.dax-capability-icon svg{width:18px;height:18px}.dax-capabilities-foot{padding:10px 16px 12px}.dax-capability-line{gap:8px}.dax-capability-name{font-size:13px}}
+@media(max-width:360px){.workbench-page .dax-capabilities-open{width:28px;min-width:28px;padding:5px}}
+@media(max-width:600px){.dax-capability-brand{width:24px;height:24px}}

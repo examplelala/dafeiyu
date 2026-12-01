@@ -33,9 +33,9 @@ def publish(service, identity, turn_id=None, urgent=False, automatic=False):
             if window['push_mode']!='auto':return {'status':'off'}
         key='local-window:'+identity+':'+turn['id']
         url='http://127.0.0.1:8765/?view=local-windows&window='+identity
-        metadata={'source':'local-window','window_id':identity,'turn_id':turn['id'],
+        metadata={'agent_id':window.get('agent_id','daxiaojie'),'source':'local-window','window_id':identity,'turn_id':turn['id'],
                   'card_type':'local_window','urgent':urgent,'url':url,'isolated':True}
-        intent=MessageIntent(key=key,kind='direct',title='本地窗口 · '+window['title'],text=summary(turn['final_text']) or '本轮已完成，请打开窗口查看结果。',
+        intent=MessageIntent(key=key,kind='direct',title=('哈基米' if window.get('agent_id')=='hakimi' else '本地窗口')+' · '+window['title'],text=summary(turn['final_text']) or '本轮已完成，请打开窗口查看结果。',
                              channels=('web','feishu'),source='local-window',url=url,priority=0 if urgent else 10,metadata=metadata)
         message_id=SqliteMessages.publish_in(db,intent,stamp)
         db.execute('INSERT OR IGNORE INTO local_window_pushes VALUES(?,?,?,?)',(identity,turn['id'],message_id,stamp))

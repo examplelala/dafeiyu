@@ -62,6 +62,8 @@ def task_views(store, limit=200, include_inspection=True):
     for task in tasks:
         key = definition_owner(task, schedules)
         ownership[task['id']] = key
+        if task['action'] == 'location':
+            continue
         if key != 'task:' + task['id']:
             continue
         # A one-off task is still a definition after it has executed.
@@ -130,6 +132,20 @@ def describe_task(task, settings):
             'effect_description':('结合已有记录去重，更新事项台账，为符合规则的事项安排飞书日历提醒；结果保存在执行记录中。' if apply else '保存分析结果供查看，不更新事项或创建提醒。'),
             'trigger_effect':('现在检查并按规则安排提醒。原定时安排保留。' if task['kind']=='schedule' else '现在重新检查并按规则安排提醒。') if apply else '现在执行一次预览，仅保存分析结果。',
         }
+    # Display old execution records without offering the removed city lookup.
+    if task['action'] == 'location':
+        return {'display_title': task['title'], 'description': '城市级 IP 定位已移除。',
+                'source_description': '历史执行记录', 'effect_description': '此功能已停用。',
+                'trigger_effect': '此功能已移除，不能再次执行。'}
+    if task['action'] == 'mcd':
+        from mcd_check import validate_config
+        cfg = validate_config(params.get('mcd'))
+        mobile = cfg['location_mode'] == 'mobile'
+        return {'display_title': task['title'],
+                'description': ('使用手机最新位置，' if mobile else '') + '每天静默查询附近 %.1f 公里内的麦当劳，核实牛肉套餐组成与低于 %.0f 元的到店自取价格。' % (cfg['radius_m'] / 1000, cfg['threshold']),
+                'source_description': '麦当劳官方 MCP：附近门店、当前菜单、餐品详情和核价。' + ('使用最近 6 小时内的手机定位；位置过期或精度不足时静默跳过。' if mobile else '位置固定为配置坐标，不随手机移动。'),
+                'effect_description': '新出现或进一步降价的组合由小鱼通知；未命中、重复优惠和故障只保存执行记录。不领券、不下单。',
+                'trigger_effect': '现在检查一次并保存结果；手动检查不发送通知，也不消耗下一次定时通知。'}
     if task['action'] == 'query':
         effect = '查询结果保存到执行记录，并发送给当前登录用户本人飞书。' if task.get('notify') else '查询结果保存到执行记录，不发送飞书通知。'
         return {'display_title':task['title'], 'description':'查询：'+params.get('question',''),

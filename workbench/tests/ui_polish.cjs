@@ -30,7 +30,8 @@ async function intercept(page){
     if(p==='/api/inspection/sources')return json({sources:[],connections:[],connectors:[],parser_names:{}});
       if(p==='/api/manager/credits')return json({status:'ready',balance:1234,accounts:2,realms:{cn:{status:'ready',balance:1000,accounts:1,updated_at:Date.now()/1000},global:{status:'ready',balance:234,accounts:1,updated_at:Date.now()/1000}},refreshing:false});
       if(p==='/api/state')return json(state);
-    if(p==='/api/agents')return json({agents:[]});
+    if(p==='/api/location')return json({enabled:false,fix:{},computer:{enabled:false,fix:{}}});
+      if(p==='/api/agents')return json({agents:[]});
     if(p==='/api/links')return json({checks:[]});
     if(p==='/api/fish/state')return json({memory:{name:'小鱼',user_name:'你',notes:''},pet:{ready:true},preferences:{},events});
     if(p==='/api/fish/history')return json({messages:historyRows});
@@ -113,6 +114,16 @@ async function detailReady(page){await page.locator('#detail-dialog[open] .execu
     await page.goto(origin+'/?fish=execution&id=demo');await detailReady(page);
     assert((await page.locator('#activity').isVisible()));
 
+    const originalRecord={...record};
+    Object.assign(record,{id:'work:closed',kind:'work',title:'闭店查询样本',backend:'麦当劳优惠检查',
+      outcome_label:'门店未营业',outcome_status:'paused',requested_for:'2026-10-31T06:49:00+08:00',start_delay_seconds:11460,
+      result:{summary:'附近找到 1 家门店，当前均未营业，本次未查询菜单或核价。'}});
+    await page.keyboard.press('Escape');await page.evaluate(()=>window.ExecutionRecords.open('work:closed'));await detailReady(page);
+    assert((await page.locator('#detail-content').innerText()).includes('门店未营业'));
+    assert((await page.locator('#detail-content').innerText()).includes('3 小时 11 分'));
+    assert((await page.locator('#detail-content').innerText()).includes('计划时间'));
+    await page.keyboard.press('Escape');Object.assign(record,originalRecord);
+
     const mobile=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
     mobile.on('pageerror',e=>errors.push(e.message));await intercept(mobile);
     await mobile.goto(origin+'/fish');await ready(mobile);
@@ -141,7 +152,7 @@ async function detailReady(page){await page.locator('#detail-dialog[open] .execu
     await page.locator('#fish-latest').waitFor();await page.locator('#fish-latest').click();
     await page.waitForFunction(()=>document.querySelector('#fish-latest').hidden);
     assert.deepEqual(errors,[]);
-    console.log(JSON.stringify({navToChat:true,consistentNames:true,spaNavigation:true,draftPersistence:true,
+    console.log(JSON.stringify({executionOutcomeAndDelay:true,navToChat:true,consistentNames:true,spaNavigation:true,draftPersistence:true,
       composerAndIME:true,replyDraftPreserved:true,eventDeepLink:true,historyAndReload:true,copyLink:true,
       dismissWhileLoading:true,retryAfterError:true,mobileNavigationAndFocus:true,mobileEnter:true,
       mobileLayout:true,latestMessage:true,pageErrors:errors,realRequests:0}));

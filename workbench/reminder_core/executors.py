@@ -177,9 +177,25 @@ class ScanExecutor:
                 raise ValueError('状态更新必须引用本轮原始用户消息及其时间')
 
 
+class McdExecutor:
+    def __init__(self, collector=None):
+        self.collector = collector
+
+    def execute(self, params):
+        from mcd_check import collect
+        try:
+            result = (self.collector or collect)(params.get('mcd'), trace=params.get('_trace', lambda *a, **kw: None))
+            return ExecutionResult(True, {**result, 'location': params.get('_location'),
+                'summary': '已核价 %d 个牛肉套餐组合。' % len(result['deals'])})
+        except Exception as exc:
+            return ExecutionResult(False, {'status': 'failed', 'summary': '麦当劳检查未完成，未发送优惠通知。'},
+                                   error=str(exc), retryable=True)
+
+
 class ExecutorRegistry:
     def __init__(self, handlers=None, store=None):
-        self.handlers = handlers or {"query": QueryExecutor(store=store), "scan": ScanExecutor(store=store)}
+        self.handlers = handlers or {"query": QueryExecutor(store=store), "scan": ScanExecutor(store=store),
+                                     "mcd": McdExecutor()}
 
     def execute(self, action, params):
         if action not in self.handlers:

@@ -106,11 +106,49 @@ class LocalWindowTests(unittest.TestCase):
         self.assertEqual(self.service.listing(True)['windows'][0]['id'],w['id'])
         self.assertEqual(self.service.snapshot(w['id'])['messages'][-1]['text'],'final')
         with self.assertRaises(ValueError):self.service.update(w['id'],{'title':'changed'})
+    def test_stop_targets_only_its_window_and_preserves_other_execution(self):
+        first,second=self.window(),self.window();turn=self.submit(first);self.submit(second)
+        self.assertEqual(self.service.stop(first['id']),{'stopping':True})
+        command=self.service.bridge.sent[-1]
+        self.assertEqual(command['content'],'/stop');self.assertEqual(command['session_key'],first['session_key'])
+        self.assertEqual(command['reply_ctx'],turn)
+        self.assertEqual(self.service.snapshot(first['id'])['turns'][-1]['status'],'stopping')
+        self.assertTrue(self.service.bridge.sessions[second['session_key']]['busy'])
+        self.service.reconcile(first['id'])
+        self.assertEqual(self.service.snapshot(first['id'])['turns'][-1]['status'],'stopped')
+        self.assertEqual(self.service.snapshot(second['id'])['messages'][0]['text'],'hello')
     def test_restart_restores_list_history_and_session_mapping(self):
         w=self.window();turn=self.submit(w);self.final(w,turn)
         restarted=LocalWindows(self.store,FakeBridge,start=False);self.addCleanup(restarted.close)
         self.assertEqual(restarted.snapshot(w['id'])['window']['session_id'],w['session_id'])
         self.assertEqual(restarted.snapshot(w['id'])['messages'][-1]['text'],'final')
+    def test_restore_preserves_original_context_and_allows_continuing(self):
+        w=self.window();turn=self.submit(w);self.final(w,turn)
+        before=self.service.snapshot(w['id']);self.service.archive(w['id'])
+        restored=self.service.restore(w['id'])
+        self.assertFalse(restored['window']['archived'])
+        for key in ('id','session_key','session_id','agent_session_id','title','push_mode'):
+            self.assertEqual(restored['window'][key],before['window'][key])
+        self.assertEqual(restored['messages'],before['messages'])
+        self.assertEqual(len(self.service.bridge.sessions),1)
+        self.assertEqual(len(self.service.bridge.sent),1)
+        self.assertEqual(self.service.listing(True)['windows'],[])
+        self.service.restore(w['id'])
+        with self.store.connect() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM local_window_events WHERE window_id=? AND kind='restored'",(w['id'],)).fetchone()[0],1)
+        self.submit(w,'continue',client='b'*32)
+        self.assertEqual(self.service.bridge.sent[-1]['session_key'],w['session_key'])
+
+    def test_restore_does_not_replace_a_deleted_remote_session(self):
+        w=self.window();self.service.archive(w['id'],delete_remote=True)
+        with self.assertRaises(WindowConflict):self.service.restore(w['id'])
+        self.assertTrue(self.service.snapshot(w['id'])['window']['archived'])
+        self.assertEqual(self.service.bridge.sessions,{})
+
+    def test_restore_while_disconnected_leaves_archive_unchanged(self):
+        w=self.window();self.service.archive(w['id']);self.service.bridge.connected=False
+        with self.assertRaises(BridgeUnavailable):self.service.restore(w['id'])
+        self.assertTrue(self.service.snapshot(w['id'])['window']['archived'])
     def test_first_message_names_window_until_owner_renames_it(self):
         w=self.window();self.assertEqual(w['title'],'本地窗口 01');self.assertEqual(w['title_source'],'auto')
         snap=self.service.send(w['id'],'  帮我整理'+'很长'*40+'\n投递进展与面试安排  ','a'*32)
@@ -202,6 +240,18 @@ class LocalWindowHTTPTests(unittest.TestCase):
         self.assertIn(('name="window" value="'+identity+'"').encode(),request('GET','/login?window='+identity)[2])
         self.assertEqual(request('POST','/login','password=password&window='+identity)[1],'/?view=local-windows&window='+identity)
         self.assertEqual(request('POST','/login','password=password&window=https%3A%2F%2Fevil.test')[1],'/')
+    def test_restore_endpoint_requires_owner_token_and_preserves_session(self):
+        _,snapshot=self.request('/api/local-windows',{});identity=snapshot['window']['id']
+        path='/api/local-windows/'+identity
+        self.assertEqual(self.request(path+'/archive',{})[0],200)
+        self.assertEqual(self.request(path+'/restore',{},token=False)[0],403)
+        self.assertEqual(self.request(path+'/restore',{},headers={'Origin':'https://evil.test'})[0],403)
+        self.assertEqual(self.request(path+'/restore',{'other':True})[0],400)
+        code,restored=self.request(path+'/restore',{})
+        self.assertEqual(code,200);self.assertFalse(restored['window']['archived'])
+        self.assertEqual(restored['window']['session_id'],snapshot['window']['session_id'])
+        self.assertEqual(self.request(path+'/restore',{})[0],200)
+        self.assertEqual(self.request('/api/local-windows/'+'0'*32+'/restore',{})[0],400)
     def test_feature_off_preserves_agents_and_disables_local_api(self):
         self.service.enabled=False
         self.assertFalse(self.request('/api/local-windows')[1]['enabled'])

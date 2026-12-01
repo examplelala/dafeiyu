@@ -10,7 +10,7 @@ button { cursor: pointer; }
 button:disabled { cursor: default; opacity: .5; }
 button:focus-visible, a:focus-visible, input:focus-visible { outline: 2px solid #dfa35e; outline-offset: 2px; }
 [hidden] { display: none !important; }
-svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
+.eyebrow > svg, .map-tools button > svg, .search > svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
 .atlas { height: 100dvh; min-height: 400px; display: flex; flex-direction: column; padding: 12px; gap: 9px; }
 .atlas-head { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-shrink: 0; }
 .heading { min-width: 0; }
@@ -274,3 +274,45 @@ body.photo-only .photo-dialog { width: 100vw; height: 100dvh; margin: 0; border:
 @media(max-width:620px){.route-steps-panel summary{min-height:44px;padding:12px 0;font-size:13px;}.artifact-standalone header{flex-wrap:nowrap;}.media-dialog .route-steps-panel summary{font-size:13px;}}
 body.map-only,body.photo-only{height:100dvh;min-height:100dvh;overflow:hidden;}
 .photo-only.in-parent-modal .photo-dialog > header{display:none;}
+.route-list { display: flex; flex-direction: column; gap: 7px; }
+.route-option { display: flex; align-items: center; gap: 9px; min-height: 58px; }
+.route-values { flex: 1; min-width: 0; gap: 3px; }
+.route-option[aria-pressed=true] { border-color: var(--route-color,var(--teal)); box-shadow: inset 0 0 0 1px var(--route-color,var(--teal)); }
+.route-rank { display: grid; place-items: center; width: 23px; height: 23px; flex-shrink: 0; border-radius: 50%; background: #edf2ed; font-size: 11px; color: var(--muted); }
+.route-option[aria-pressed=true] .route-rank { color: white; background: var(--route-color,var(--teal)); }
+.route-chevron { color: var(--muted); font-size: 18px; }
+.route-order { margin: 0 0 8px; color: var(--muted); font-size: 10px; line-height: 1.6; }
+.route-notice { flex-shrink: 0; margin: 0 0 10px; padding: 9px 10px; color: #78613e; background: #fff9ef; border: 1px solid #eadfca; border-radius: 8px; font-size: 11px; line-height: 1.7; white-space: pre-line; }
+/* Position maps keep the reference visible without drawing a pretend route. */
+.reference-card { flex-shrink: 0; padding: 10px 11px; margin-bottom: 10px; border: 1px solid #d9e5f2; border-radius: 9px; background: #f5f9fd; }
+.reference-caption { display: block; color: #617b97; font-size: 10px; margin-bottom: 3px; }
+.reference-card strong { display: block; color: #285d8b; font-size: 12px; font-weight: 600; overflow-wrap: anywhere; }
+.reference-card p { margin: 4px 0 0; color: #617b97; font-size: 10px; line-height: 1.6; }
+.reference-card .distance-caption { color: var(--muted); }
+.location-note { flex-shrink: 0; margin: 0 0 10px; padding: 9px 11px; border: 1px solid #eadcc5; border-radius: 8px; color: #7a6243; background: #fffaf2; font-size: 11px; line-height: 1.7; overflow-wrap: anywhere; }
+.location-update-link { display: inline-block; margin-top: 6px; color: #167565; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+.distance-card { display: grid; gap: 3px; padding: 12px; margin: 10px 0 14px; background: #f0f6ef; border: 1px solid #dfebdc; border-radius: 9px; }
+.distance-caption { color: var(--muted); font-size: 10px; }
+.distance-value { color: var(--teal); font-size: 23px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.distance-direction { color: #557265; font-size: 11px; }
+.map-legend { position: absolute; top: 58px; left: 10px; display: flex; gap: 12px; padding: 5px 8px; border-radius: 6px; background: #fffffff0; color: #50695e; box-shadow: 0 2px 8px #2344390d; pointer-events: none; font-size: 10px; }
+.map-legend > span { display: flex; align-items: center; gap: 5px; }
+.reference-dot,.target-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #387dbb; flex-shrink: 0; }
+.target-dot { background: var(--teal); }
+.reference-marker { position: relative; width: 18px; height: 18px; }
+.reference-marker > .reference-dot { width: 18px; height: 18px; border: 3px solid white; box-shadow: 0 0 0 5px #387dbb25,0 2px 6px #183a5c30; }
+.reference-label,.target-label { position: absolute; top: 27px; left: 9px; transform: translateX(-50%); width: max-content; max-width: 160px; padding: 3px 7px; border-radius: 5px; border: 1px solid #d8e4ef; background: #fffffff5; box-shadow: 0 2px 5px #183a5c12; color: #285d8b; font-size: 11px; font-weight: 600; line-height: 1.5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.target-marker { position: relative; width: 28px; height: 28px; }
+.target-label { top: 35px; left: 14px; color: var(--ink); border-color: var(--line); max-width: 130px; }
+.target-marker.active .target-label { color: #86531d; border-color: #dfbf94; background: #fffaf2; }
+@media(max-width:620px) {
+ .reference-card { padding: 10px 12px; margin-bottom: 12px; }
+ .reference-card strong { font-size: 13px; }
+ .reference-card p,.reference-caption,.distance-caption { font-size: 11px; }
+ .location-note { font-size: 12px; }
+ .distance-value { font-size: 26px; }
+ .distance-direction { font-size: 12px; }
+ .map-legend { top: 62px; left: 8px; }
+ .reference-label,.target-label { font-size: 10px; max-width: 120px; }
+ body[data-intent=position] .selection p:last-child { display: block; }
+}

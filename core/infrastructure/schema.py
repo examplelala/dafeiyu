@@ -50,3 +50,7 @@ def initialize(db):
         payload TEXT NOT NULL DEFAULT '{}')''',)
     for statement in statements:
         db.execute(statement)
+
+    from core.location import SCHEMA as location_schema, COMPUTER_SCHEMA
+    db.execute(location_schema)
+    db.execute(COMPUTER_SCHEMA)

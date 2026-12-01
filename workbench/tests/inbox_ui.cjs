@@ -2,7 +2,7 @@
 const fs=require('fs'),path=require('path'),assert=require('assert');
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright-core');
 const root=path.resolve(__dirname,'../static'),origin='https://work.example.test';
-const original='  /new\n<script>window.inboxInjected=true</script>\n'+('中文 😀\n    保留缩进和空行\n\n').repeat(300)+'  ';
+const original='  /new\n\n# 文本箱标题\n\n**重点内容**\n\n- 第一项\n- 第二项\n\n```js\nconst text = "保留源码";\n```\n\n| 项目 | 内容 |\n| --- | --- |\n| 展示 | Markdown |\n\n<script>window.inboxInjected=true</script>\n'+('中文 😀\n    保留缩进和空行\n\n').repeat(300)+'  ';
 const state={settings:{enabled:false,model:'fixture'},items:[],reminders:[],runs:[],work_tasks:[],work_runs:[],notifications:[],task_schedules:[],progress_events:[],sync_jobs:[],auto:{tasks:[],turns:[]},task_view:{definitions:[],executions:[],execution_count:0},model_policy:{options:[],cooldowns:[]},tunnel:{status:'disabled'}};
 (async()=>{
  const browser=await chromium.launch({headless:true,...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{})});
@@ -50,7 +50,14 @@ const state={settings:{enabled:false,model:'fixture'},items:[],reminders:[],runs
    await page.waitForFunction(()=>document.querySelector('.section-link[data-view=inbox] .agent-nav-avatar img')?.naturalWidth>=240);
    assert(await page.locator('#inbox .agent-aside').isHidden());
    assert.equal(await page.locator('[data-new-session-quick]:visible,[data-sessions-open]:visible,[data-stop]:visible').count(),0);
-   assert.equal(await page.locator('#inbox .agent-text').first().evaluate(n=>n.firstChild.textContent),original);
+   const rendered=page.locator('#inbox [data-message-id=om_long] .agent-text');
+   assert.equal(await rendered.locator('h1').textContent(),'文本箱标题');
+   assert.equal(await rendered.locator('strong').textContent(),'重点内容');
+   assert.equal(await rendered.locator('li').count(),2);
+   assert((await rendered.locator('pre code').textContent()).includes('const text = "保留源码";'));
+   assert.equal(await rendered.locator('table').count(),1);
+   assert.equal(await rendered.locator('script').count(),0);
+   assert.equal(await rendered.evaluate(n=>getComputedStyle(n).whiteSpace),'normal');
    await page.locator('#inbox .chat-copy').first().click();
    await page.waitForFunction(()=>window.inboxCopied!==undefined);
    assert.equal(await page.evaluate(()=>window.inboxCopied),original);
@@ -72,7 +79,7 @@ const state={settings:{enabled:false,model:'fixture'},items:[],reminders:[],runs
    const output=path.resolve(__dirname,'../worker-state/inbox-ui');fs.mkdirSync(output,{recursive:true});
    await page.screenshot({path:path.join(output,'inbox-'+width+'.png')});
    const box=await page.locator('#inbox .agent-composer').boundingBox();assert(box.y+box.height<=844);
-   reports.push({width,originalCopied:true,webSend:true,failedDraftPreserved:true,avatar:true,automaticSync:true,aiRequests:0});await page.close();
+   reports.push({width,markdownRendered:true,originalCopied:true,webSend:true,failedDraftPreserved:true,avatar:true,automaticSync:true,aiRequests:0});await page.close();
   }
   console.log(JSON.stringify(reports));
  }finally{await browser.close();}

@@ -1,0 +1,50 @@
+{
+  "retrieved_on": "2026-11-29",
+  "assets": [
+    {
+      "id": "feishu",
+      "file": "feishu.png",
+      "mime": "image/png",
+      "page": "https://open.feishu.cn/",
+      "url": "https://lf-package-cn.feishucdn.com/obj/feishu-static/lark/open/website/favicon.png",
+      "sha256": "aaf435defc5b4351bdba2a2bf6eb6e0cd091a1628ca47e0ca864d03dd9c81a5f",
+      "bytes": 858
+    },
+    {
+      "id": "netease-mail",
+      "file": "netease-mail.png",
+      "mime": "image/png",
+      "page": "https://mail.163.com/",
+      "url": "https://mail.163.com/favicon.ico",
+      "sha256": "aaa1bc04a6989c7bd8163fd163cfbdf986d9c04758b841d97d3081314a2fc50c",
+      "bytes": 1766
+    },
+    {
+      "id": "xiaohongshu",
+      "file": "xiaohongshu.png",
+      "mime": "image/png",
+      "page": "https://www.xiaohongshu.com/",
+      "url": "https://picasso-static.xiaohongshu.com/fe-platform/f43dc4a8baf03678996c62d8db6ebc01a82256ff.png",
+      "sha256": "2912c4df1ab479d734ef132e9c45b4f17afa80b2aa3eaf4438acd54afc70b20a",
+      "bytes": 2482
+    },
+    {
+      "id": "maps",
+      "file": "amap.ico",
+      "mime": "image/x-icon",
+      "page": "https://www.amap.com/",
+      "url": "https://a.amap.com/pc/static/favicon.ico",
+      "sha256": "d219abdca9f32fbe1b2bf870ee38860efc7307c35863f344e88c120ad54f53cd",
+      "bytes": 16958
+    },
+    {
+      "id": "mcd",
+      "file": "mcdonalds.png",
+      "mime": "image/png",
+      "page": "https://www.mcdonalds.com.cn/",
+      "url": "https://officiaweb-afd.mcdonalds.com.cn/public/files/css/favicons/favicon-32x32.png",
+      "sha256": "b0a4976d66e07a3c11c005594243d0a2484d1aca99cf22b01cb4eb306f216548",
+      "bytes": 908
+    }
+  ]
+}

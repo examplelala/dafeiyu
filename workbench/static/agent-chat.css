@@ -2,7 +2,7 @@
 .agent-view *{box-sizing:border-box}
 .agent-view button,.agent-view a,.agent-view textarea{font:inherit}
 .agent-view button{border:1px solid var(--line);background:white;color:#345b6b;border-radius:10px;padding:9px 13px;cursor:pointer;touch-action:manipulation}
-.agent-view button:hover{background:#edf7fa}
+.agent-view button:hover{background:var(--accent-tint)}
 .agent-view button:disabled{opacity:.55;cursor:wait}
 .agent-view a{color:var(--blue);text-decoration:none}
 .agent-layout{display:flex;gap:20px;align-items:flex-start;padding-bottom:22px}
@@ -16,6 +16,7 @@
 .agent-nav-avatar{width:20px;height:20px;border-radius:6px;font-size:11px}
 .agent-message-avatar{width:34px;height:34px;border-radius:12px;margin-top:15px;font-size:13px}
 .agent-view[data-agent=bailong] .agent-avatar{background:linear-gradient(135deg,#3f7cb8,#2f5d8f)}
+.agent-view[data-agent=hakimi] .agent-avatar{background:linear-gradient(135deg,#a98ee6,#6a4bb0)}
 .agent-view[data-agent=daxiaojie] .agent-avatar{background:linear-gradient(135deg,#b0739e,#8e5579)}
 .agent-view[data-agent=inbox] .agent-avatar{background:var(--accent-strong)}
 .workbench-page .text-inbox-view [hidden]{display:none!important}
@@ -25,6 +26,9 @@
 .agent-heading-actions{display:flex;align-items:center;gap:10px}
 .agent-presence{font-size:11px;color:#6a9d8c;white-space:nowrap}
 .agent-presence.offline{color:#a08764}
+.agent-reply-footer{display:block;margin:14px 0 0;padding-top:10px;border-top:1px solid var(--line,#dfe8ec);font-size:12px;line-height:1.7;color:#6f808a;font-style:italic;overflow-wrap:anywhere}
+.agent-reply-footer-line{display:inline}
+.agent-card-body .markdown-body .agent-reply-footer{font-size:12px;line-height:1.7;color:#6f808a;font-style:italic;border-top:1px solid var(--line,#dfe8ec);margin:14px 0 0;padding-top:10px}
 .agent-messages-wrap{display:flex;flex-direction:column;flex:1;min-height:0;position:relative}
 .agent-messages{padding:22px 26px;overflow:auto;min-height:300px;flex:1}
 .agent-messages .empty{color:var(--muted);font-size:13px;text-align:center;padding:50px 0}
@@ -35,7 +39,19 @@
 .agent-msg small{font-size:10px;color:#8b9ea7;margin-bottom:6px}
 .agent-msg .agent-text{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.9;font-size:16px;padding:12px 16px;border-radius:2px 15px 15px;background:#f0f6f8;color:#2c4a5b}
 .agent-msg.user .agent-text{background:#e7f4f0;border-radius:15px 2px 15px 15px}
+.text-inbox-view .agent-text.markdown-body{white-space:normal}
+.text-inbox-view .markdown-body>:first-child{margin-top:0}
+.text-inbox-view .markdown-body>:last-child{margin-bottom:0}
+.text-inbox-view .markdown-body :is(h1,h2,h3,h4,h5,h6){font-size:1.15em;line-height:1.6;margin:1em 0 .5em}
+.text-inbox-view .markdown-body :is(ul,ol){padding-left:1.5em}
+.text-inbox-view .markdown-body pre{max-width:100%;overflow:auto;white-space:pre;padding:12px;background:var(--surface);border:1px solid var(--line);border-radius:8px}
+.text-inbox-view .markdown-body pre code{white-space:pre;overflow-wrap:normal}
+.text-inbox-view .markdown-body :is(th,td){border:1px solid var(--line);padding:5px 9px;text-align:left}
+.text-inbox-view .markdown-body table{border-collapse:collapse}
+.workbench-page #inbox .agent-text.markdown-body{border:1px solid var(--line);border-radius:14px;background:var(--surface)}
 .agent-msg.reply{margin-left:34px;max-width:88%}
+/* Feishu replies in the main channel use the same reading width as local windows. */
+@media(min-width:601px){.workbench-page :is(#daxiaojie,#hakimi) .agent-layout .agent-msg.reply{margin-left:0;max-width:94%}}
 /* Cards */
 .agent-card{border:1px solid #e2ebef;border-radius:14px;overflow:hidden;max-width:100%;background:white}
 .agent-card-head{display:flex;align-items:center;gap:9px;padding:10px 15px;font-size:12.5px;font-weight:600;color:#3d607277;border-left:4px solid #b9cbd4}

@@ -1,0 +1,31 @@
+/* Owner-authorized live smoke: one retained Hakimi window, two no-tool prompts. */
+const fs=require('fs'),path=require('path'),assert=require('assert');
+const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright-core');
+(async()=>{const base=path.resolve(__dirname,'..'),out=path.join(base,'worker-state/hakimi'),domain=JSON.parse(fs.readFileSync(path.join(base,'public-access/config.json'),'utf8').replace(/^\uFEFF/,'')).hosts[0],origin='https://'+domain;
+const browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH||'C:/Program Files/Google/Chrome/Application/chrome.exe'});try{
+ const context=await browser.newContext({viewport:{width:1440,height:1000}}),page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));page.setDefaultTimeout(60000);
+ await page.goto(origin+'/?view=hakimi',{waitUntil:'domcontentloaded'});assert.equal(new URL(page.url()).pathname,'/login');assert.equal(await page.evaluate(async()=> (await fetch('/api/agents')).status),401);
+ const password=fs.readFileSync(path.join(base,'remote-access.key'),'utf8').trim();await page.locator('[name=password]').fill(password);await Promise.all([page.waitForURL(url=>url.pathname==='/'),page.locator('form button').click()]);
+ await page.locator('#navigation .nav[data-section=chat]').click();await page.locator('[data-agent-nav][data-view=hakimi]').waitFor();await page.locator('[data-agent-nav][data-view=hakimi]').click();await page.locator('#hakimi.has-window-tabs').waitFor();
+ const token=await page.locator('meta[name=reminder-token]').getAttribute('content');const api=async(p,body,method)=>page.evaluate(async({p,body,method,token})=>{const r=await fetch(p,{method:method||(!body?'GET':'POST'),headers:{'X-Reminder-Token':token,'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});const v=await r.json();if(!r.ok)throw Error(p+': '+(v.error||r.status));return v;},{p,body,method,token});
+ const registry=await api('/api/agents');assert(registry.features.local_window_agents.includes('hakimi'));assert(registry.agents.some(a=>a.name==='哈基米'));
+ await page.waitForFunction(async()=>{const r=await fetch('/api/agents/hakimi/windows');return (await r.json()).connected;});
+ const checkpoint=path.join(out,'public-window.json');let id;
+ if(fs.existsSync(checkpoint)){
+  id=JSON.parse(fs.readFileSync(checkpoint,'utf8')).window_id;
+  await page.goto(origin+'/?view=hakimi&window='+id,{waitUntil:'domcontentloaded'});await page.locator('#hakimi-windows .lw-pane[data-window-id="'+id+'"]').waitFor();
+ }else{
+  const section=page.locator('#hakimi');if(!await section.locator('.dax-window-tabbar').isVisible())await page.locator('[data-window-agent=hakimi].dax-window-list-launcher').click();
+  await section.getByRole('button',{name:'新建本地窗口',exact:true}).click();await page.locator('#hakimi-windows textarea').fill('不要使用任何工具。记住测试口令 HAKIMI-WEB-5732，只回复“HAKIMI-WEB-5732 已就绪”。');await page.locator('#hakimi-windows [data-send]').click();
+  await page.waitForFunction(()=>/^[a-f0-9]{32}$/.test(document.querySelector('#hakimi-windows .lw-pane')?.dataset.windowId||''));id=await page.locator('#hakimi-windows .lw-pane').getAttribute('data-window-id');fs.writeFileSync(checkpoint,JSON.stringify({window_id:id}));
+ }
+ const waitTurn=async(number)=>{for(let i=0;i<120;i++){const s=await api('/api/agents/hakimi/windows/'+id+'/messages');if(s.turns.length>=number&&['completed','failed','stopped','interrupted'].includes(s.turns.at(-1).status))return s;await page.waitForTimeout(1000);}throw Error('Live turn timeout');};
+ let s=await waitTurn(1);assert.equal(s.turns.at(-1).status,'completed',JSON.stringify(s.turns.at(-1)));assert(s.turns.at(-1).final_text.includes('HAKIMI-WEB-5732'));await api('/api/agents/hakimi/windows/'+id,{title:'接入验收 · 哈基米'},'PATCH');
+ if(s.turns.length<2){ await page.waitForFunction(()=>!document.querySelector('#hakimi-windows [data-send]').disabled||!document.querySelector('#hakimi-windows textarea').readOnly);await page.locator('#hakimi-windows textarea').fill('不要使用工具，只回复上一条消息中的测试口令。');await page.waitForFunction(()=>!document.querySelector('#hakimi-windows [data-send]').disabled);await page.locator('#hakimi-windows [data-send]').click();};s=await waitTurn(2);assert.equal(s.turns.at(-1).status,'completed');assert(s.turns.at(-1).final_text.includes('HAKIMI-WEB-5732'));
+ await page.reload();await page.locator('#hakimi-windows .lw-pane[data-window-id="'+id+'"]').waitFor();
+ for(const width of [1440,390]){await page.setViewportSize({width,height:1000});await page.waitForTimeout(400);assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));await page.screenshot({path:path.join(out,'public-'+width+'.png'),fullPage:true});}
+ const checks=[];for(const p of ['/api/agents/daxiaojie/state','/api/agents/daxiaojie/messages','/api/history/codex/sessions?limit=1','/api/history/claude/sessions?limit=1']){const status=await page.evaluate(async p=>(await fetch(p)).status,p);checks.push({path:p,status});assert.equal(status,200);}
+ const manager=await context.newPage();assert.equal((await manager.goto('https://wbm.'+domain+'/',{waitUntil:'domcontentloaded',timeout:60000})).status(),200);await manager.close();
+ const isolated=await browser.newContext(),deep=await isolated.newPage();await deep.goto(origin+'/?view=local-windows&window='+id,{waitUntil:'domcontentloaded'});assert.equal(await deep.locator('[name=window]').inputValue(),id);await deep.locator('[name=password]').fill(password);await Promise.all([deep.waitForURL(url=>url.pathname==='/'),deep.locator('form button').click()]);await deep.locator('#hakimi-windows .lw-pane[data-window-id="'+id+'"]').waitFor();assert.equal(await deep.locator('body').getAttribute('data-view'),'hakimi');await isolated.close();
+ assert.deepEqual(errors,[]);const result={window_id:id,domainLogin:true,liveReply:true,multiTurn:true,refreshRestore:true,loginDeepLink:true,desktopMobile:true,managerEntry:true,existingHistory:checks,pageErrors:errors};fs.writeFileSync(path.join(out,'public-result.json'),JSON.stringify(result,null,2));console.log(JSON.stringify(result));
+}finally{await browser.close();}})().catch(e=>{console.error(e);process.exitCode=1;});

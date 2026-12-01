@@ -39,9 +39,11 @@ class AgentBridge:
         return self
 
     def rest(self, method, path='/bridge/sessions', *, query=None, body=None):
-        query = dict(query or {}, project=self.project)
+        query = dict(query or {})
+        query.setdefault('project', self.project)
         if body is not None:
-            body = dict(body, project=self.project)
+            body = dict(body)
+            body['project'] = query['project']
         request = urllib.request.Request(self.base + path + '?' + urllib.parse.urlencode(query),
             data=None if body is None else json.dumps(body).encode(), method=method,
             headers={'Authorization': 'Bearer ' + self.config['token'], 'Content-Type': 'application/json'})
@@ -57,7 +59,8 @@ class AgentBridge:
     def send(self, payload):
         if not self.connected or self.loop is None or self.ws is None:
             raise BridgeUnavailable('Bridge 未连接，内容已保留，请连接恢复后发送')
-        data = dict(payload, project=self.project)
+        data = dict(payload)
+        data.setdefault('project', self.project)
         try:
             future = asyncio.run_coroutine_threadsafe(self.ws.send(json.dumps(data, ensure_ascii=False)), self.loop)
             future.result(timeout=8)

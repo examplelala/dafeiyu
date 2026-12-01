@@ -5,7 +5,7 @@
   const toggle=document.querySelector('#menu-toggle'), close=document.querySelector('#nav-close'), handle=document.querySelector('#nav-resize');
   const mobile=matchMedia('(max-width:760px)'), key='dafeiyu.navigation.v1', defaultWidth=224, minimum=184;
   let preferredWidth=defaultWidth, collapsed=false, pointer=null;
-  const sections={chat:['fish','bailong','daxiaojie','inbox'],items:['items','timeline','inspection'],tasks:['work','auto'],records:['codex','claude','activity','runs'],overview:['overview']};
+  const sections={chat:['fish','bailong','daxiaojie','hakimi','inbox'],items:['items','timeline','inspection'],tasks:['work','auto'],records:['codex','claude','activity','runs'],overview:['overview']};
   const lastViews={chat:'fish',items:'items',tasks:'work',records:'codex',overview:'overview'};
   const sectionKey='dafeiyu.navigation.sections.v1';
   let historyView='codex';
@@ -20,8 +20,26 @@
     if (Number.isFinite(saved?.width)) preferredWidth=Math.max(minimum,Math.min(360,saved.width));
     collapsed=saved?.collapsed===true;
   } catch {}
+  const chatNavigation=document.querySelector('#section-navigation'),chatConnector=document.createElement('span');
+  chatConnector.className='chat-avatar-connector';chatConnector.hidden=true;chatConnector.setAttribute('aria-hidden','true');chatNavigation.append(chatConnector);
+  let connectorFrame=null;
+  function queueChatConnector(){if(connectorFrame!==null)return;connectorFrame=requestAnimationFrame(()=>{connectorFrame=null;positionChatConnector();});}
+  function positionChatConnector(){
+    const view=body.dataset.view,root=document.getElementById(view),tab=chatNavigation.querySelector('[data-section-nav=chat] .section-link[aria-current=page]');
+    const frame=root&&[...root.querySelectorAll('.chat-conversation')].find(node=>node.getBoundingClientRect().width>0);
+    if(!['fish','daxiaojie','hakimi','inbox'].includes(view)||!tab||!frame||document.documentElement.classList.contains('chat-focus')){chatConnector.hidden=true;return;}
+    const nav=chatNavigation.getBoundingClientRect(),avatar=tab.getBoundingClientRect(),panel=frame.getBoundingClientRect(),height=panel.top-avatar.bottom;
+    if(height<0){chatConnector.hidden=true;return;}
+    chatConnector.dataset.agent=view;chatConnector.style.left=(avatar.left+avatar.width/2-nav.left-1)+'px';chatConnector.style.top=(avatar.bottom-nav.top)+'px';chatConnector.style.height=(height+1)+'px';chatConnector.hidden=false;
+  }
   const maximum=()=>Math.max(minimum,Math.min(360,innerWidth-440));
   const width=()=>Math.round(Math.max(minimum,Math.min(maximum(),preferredWidth)));
+  function syncChatColumns(){
+    const style=getComputedStyle(main),available=main.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight);
+    const wide=available>=780;
+    if(body.classList.contains('chat-side-rails')!==wide){body.classList.toggle('chat-side-rails',wide);document.dispatchEvent(new CustomEvent('workbench:chat-layout'));}
+    queueChatConnector();
+  }
   function save(){try{localStorage.setItem(key,JSON.stringify({width:preferredWidth,collapsed}));}catch{}}
   function sync(view){
     const section=Object.keys(sections).find(key=>sections[key].includes(view));
@@ -60,6 +78,7 @@
     handle.setAttribute('aria-valuemin',String(minimum));handle.setAttribute('aria-valuemax',String(maximum()));
     handle.setAttribute('aria-valuenow',String(width()));handle.setAttribute('aria-valuetext',width()+' 像素');
     handle.tabIndex=!mobile.matches&&!collapsed?0:-1;
+    syncChatColumns();
   }
   function dismiss(restoreFocus=false){
     const wasOpen=body.classList.contains('nav-open');body.classList.remove('nav-open');apply();
@@ -180,6 +199,11 @@
     setFocus(false);focusButton.focus({preventScroll:true});
   });
   window.WorkbenchChatFocus={sync:chat=>{inChat=chat;applyFocus();},set:setFocus,refresh:applyFocus};
-  window.WorkbenchNavigation={setAvailableAgents:ids=>{if(['bailong','daxiaojie','inbox'].includes(lastViews.chat)&&!ids.includes(lastViews.chat)){lastViews.chat=ids.includes('daxiaojie')?'daxiaojie':'fish';const link=sidebar.querySelector('.nav[data-section=chat]');if(link)link.dataset.view=lastViews.chat;}},setLocalWindowsEnabled:enabled=>{if(!enabled&&lastViews.chat==='local-windows'){lastViews.chat='daxiaojie';const link=sidebar.querySelector('.nav[data-section=chat]');if(link)link.dataset.view='daxiaojie';}},mobile,dismiss,open,collapse,sync,toggle:()=>mobile.matches?(body.classList.contains('nav-open')?dismiss(true):open()):(collapsed?open():collapse())};
+  window.WorkbenchNavigation={setAvailableAgents:ids=>{if(['bailong','daxiaojie','hakimi','inbox'].includes(lastViews.chat)&&!ids.includes(lastViews.chat)){lastViews.chat=ids.includes('daxiaojie')?'daxiaojie':'fish';const link=sidebar.querySelector('.nav[data-section=chat]');if(link)link.dataset.view=lastViews.chat;}},setLocalWindowsEnabled:enabled=>{if(!enabled&&lastViews.chat==='local-windows'){lastViews.chat='daxiaojie';const link=sidebar.querySelector('.nav[data-section=chat]');if(link)link.dataset.view='daxiaojie';}},mobile,dismiss,open,collapse,sync,toggle:()=>mobile.matches?(body.classList.contains('nav-open')?dismiss(true):open()):(collapsed?open():collapse())};
   apply();
+  new ResizeObserver(syncChatColumns).observe(main);
+  new ResizeObserver(queueChatConnector).observe(chatNavigation);
+  document.addEventListener('workbench:view',queueChatConnector);
+  document.addEventListener('workbench:agents',queueChatConnector);
+  new MutationObserver(queueChatConnector).observe(document.documentElement,{attributes:true,attributeFilter:['class']});
 })();

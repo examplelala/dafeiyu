@@ -165,6 +165,23 @@ class TestTaskEngine(unittest.TestCase):
                 self.assertEqual(notification["status"], "unknown")
                 self.assertEqual(notification["recipient"], "oc_original")
 
+    def test_oauth_failure_retries_delivery_with_the_same_key_without_rerunning_task(self):
+        task=self.create();self.worker.run_ready()
+        config={'enabled':True,'profile':'test','chat_id':'oc_original','route_path':Path(self.temp.name)/'routes.sqlite3'}
+        error={'ok':False,'error':{'type':'network','subtype':'timeout','message':'Post "https://accounts.feishu.cn/oauth/v3/token": dial tcp: lookup accounts.feishu.cn: i/o timeout'}}
+        responses=[subprocess.CompletedProcess([],1,json.dumps(error),''),
+                   subprocess.CompletedProcess([],0,'{"ok":true,"data":{"message_id":"om_recovered"}}','')]
+        with patch.object(feishu_channel,'load_config',return_value=config), patch.object(feishu_channel,'_invoke',side_effect=responses) as invoke:
+            dispatcher=NotificationDispatcher(self.repo,clock=self.clock)
+            dispatcher.flush()
+            self.assertEqual(self.repo.rows('work_notifications')[0]['status'],'retry')
+            self.time+=dt.timedelta(minutes=3);dispatcher.flush()
+        self.assertEqual(self.repo.rows('work_notifications')[0]['status'],'sent')
+        self.assertEqual(self.executor.calls,1)
+        commands=[call.args[0] for call in invoke.call_args_list]
+        self.assertEqual(commands[0],commands[1])
+        self.assertEqual(self.repo.get(task['id'])['status'],'completed')
+
     def test_real_sender_missing_cli_can_retry_without_reexecuting_task(self):
         task = self.create()
         self.worker.run_ready()

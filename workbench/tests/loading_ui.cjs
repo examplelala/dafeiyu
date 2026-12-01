@@ -4,7 +4,7 @@ const fs=require('fs'),path=require('path'),assert=require('assert');
 const origin='http://127.0.0.1:9876',staticRoot=path.resolve(__dirname,'../static');
 const task={id:'demo',title:'检查按需加载',cwd:'F:\\demo',status:'paused',rounds:1,max_rounds:2,batch_start_round:0,
   budget_usd:3,model:'demo',last_result:'本轮进展：完成检查。下一步：整理结果。',prompt:'完整原始目标',continuation:'继续推进',interval_seconds:5};
-const state={settings:{enabled:true,model:'demo',fallback_enabled:false,fallback_models:[],budget_usd:3},
+const state={settings:{enabled:true,model:'demo',fallback_enabled:false,fallback_models:[],budget_usd:3,notify_start_hour:9,notify_end_hour:21,daily_limit:5,min_lead_minutes:60},
   items:[{item_id:'demo',title:'演示事项',is_following:true,status:'open',notice_history:[]}],reminders:[],runs:[],work_tasks:[],notifications:[],sync_jobs:[],
   auto:{tasks:[task],turns:[]},task_view:{definitions:[],executions:[],execution_count:0},
   model_policy:{options:[{id:'demo',label:'演示模型'}],cooldowns:[]},task_schedules:[{id:'nightly-scan',daily_times:'["09:00","14:00","20:00"]'}],
@@ -14,7 +14,7 @@ state.inspection={enabled:true,times:['09:00','14:00','20:00'],runs:[],sources:[
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 (async()=>{
   const browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH});
-  const errors=[],views=[],starts={};let stateDelay=0,detailCalls=0;
+  const errors=[],views=[],starts={};let stateDelay=0,detailCalls=0,settingsCalls=0,failSettings=false;
   try{
     const page=await browser.newPage();page.on('pageerror',error=>errors.push(error.message));
     await page.route(origin+'/**',async route=>{
@@ -22,7 +22,13 @@ const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
       const json=value=>route.fulfill({contentType:'application/json',body:JSON.stringify(value)});
       if(p==='/api/inspection/sources')return json({sources:[],connections:[],connectors:[],parser_names:{}});
       if(p==='/api/manager/credits')return json({status:'ready',balance:1234,accounts:2,realms:{cn:{status:'ready',balance:1000,accounts:1,updated_at:Date.now()/1000},global:{status:'ready',balance:234,accounts:1,updated_at:Date.now()/1000}},refreshing:false});
+      if(p==='/api/settings'){
+        settingsCalls++;const body=route.request().postDataJSON();await sleep(350);
+        if(failSettings){failSettings=false;return route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:'模拟保存失败'})});}
+        state.settings={...state.settings,...body};return json({settings:state.settings});
+      }
       if(p==='/api/state'){views.push(url.searchParams.get('view'));await sleep(stateDelay);return json(state);}
+      if(p==='/api/location')return json({enabled:false,fix:{},computer:{enabled:false,fix:{}}});
       if(p==='/api/agents')return json({agents:[]});
       if(p==='/api/links')return json({checks:[]});
       if(p==='/api/fish/state'){starts.state=Date.now();await sleep(800);return json({memory:{name:'小鱼',user_name:'你'},events:[],preferences:{},pet:{ready:true}});}
@@ -61,7 +67,19 @@ const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
     await itemsResponse;
     await page.locator('#items .record-title').filter({hasText:'演示事项'}).waitFor();
     assert(views.includes('work')&&views.at(-1)==='items');
+    await page.evaluate(()=>window.Workbench.show('settings'));
+    const budget=page.locator('#settings-form [name=budget_usd]'),save=page.locator('#save-settings');
+    await budget.fill('4');await save.click();await page.waitForFunction(()=>document.querySelector('#save-settings').getAttribute('aria-busy')==='true');
+    await budget.fill('5');await page.waitForFunction(()=>document.querySelector('#save-settings').getAttribute('aria-busy')==='false');
+    await Promise.all([page.waitForResponse(r=>new URL(r.url()).pathname==='/api/state'),page.locator('#refresh').click()]);
+    await page.waitForFunction(()=>!document.querySelector('#refresh').disabled);
+    assert.equal(await budget.inputValue(),'5','editing during save must preserve the newer draft');
+    assert((await page.locator('#settings-save-state').innerText()).includes('未保存'));
+    await save.click();await page.waitForFunction(()=>document.querySelector('#settings-save-state').textContent==='设置已同步');
+    assert.equal(state.settings.budget_usd,5);
+    failSettings=true;await budget.fill('6');await save.click();await page.waitForFunction(()=>document.querySelector('#save-settings').getAttribute('aria-busy')==='false');
+    assert.equal(await budget.inputValue(),'6');assert.equal(await save.isDisabled(),false);assert.equal(settingsCalls,3);
     assert.deepEqual(errors,[]);
-    console.log(JSON.stringify({parallelFishReads:true,noHiddenStatePolling:true,settingsTimes:true,lazyAutoDetails:true,rapidNavigation:true,pageErrors:errors,realRequests:0}));
+    console.log(JSON.stringify({settingsDraftDuringSave:true,saveFailureRecovery:true,parallelFishReads:true,noHiddenStatePolling:true,settingsTimes:true,lazyAutoDetails:true,rapidNavigation:true,pageErrors:errors,realRequests:0}));
   }finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

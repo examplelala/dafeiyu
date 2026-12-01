@@ -6,6 +6,9 @@ const hasValue=value=>value!==undefined&&value!==null&&!['','—','-','暂无','
 const params=new URLSearchParams(location.search),mediaView=params.get('view');
 if(mediaView&&parent!==window)document.body.classList.add('in-parent-modal');
 model.days??=[];model.routes??=[];
+const positionOnly=model.intent==='position';
+if(positionOnly){model.routes=[];model.points.forEach(point=>{point.travel_time='';});}
+const reference=model.reference;
 model.points.forEach((p,i)=>{p.id||='point-'+(i+1);});
 model.routes.forEach((r,i)=>{r.id||='route-'+(i+1);if(model.points.length===2&&!r.origin_id&&!r.destination_id){r.origin_id=model.points[0].id;r.destination_id=model.points[1].id;}});
 const scene=model.scene|| (model.days.length?'itinerary':model.routes.length?'route':model.center||model.points.length>1?'explore':'place');
@@ -20,10 +23,25 @@ if(params.has('day'))activeDay=Math.max(0,model.days.findIndex(d=>d.id===params.
 let visibleIndices=new Set(model.points.map((_,i)=>i));
 if(new URLSearchParams(location.search).get('embedded')==='1')document.body.classList.add('embedded');
 document.body.dataset.scene=scene;$('scene-label').textContent=labels[scene];
+document.body.dataset.intent=model.intent||'legacy';
 $('title').textContent=data.title;document.title=data.title+' · 大肥鱼';$('summary').textContent=data.summary;$('summary').hidden=!data.summary;
 $('count').textContent=model.points.length;$('source').textContent=model.source;$('source').title=model.source;
 const date=new Date(model.queried_at);$('updated').textContent=Number.isNaN(date.getTime())?'':new Intl.DateTimeFormat('zh-CN',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',timeZone:'Asia/Taipei'}).format(date)+' 查询';
 if(model.city){$('city').hidden=false;$('city').textContent=model.city;}
+function relationship(point){return point.distance_kind==='straight'&&point.distance?['直线 '+point.distance,point.direction&&'大致在'+point.direction+'方向'].filter(Boolean).join(' · '):'';}
+if(reference){
+ $('reference-card').hidden=false;$('reference-name').textContent=reference.name;
+ const time=reference.observed_at?new Date(reference.observed_at):null;
+ const meta=[time&&!Number.isNaN(time.getTime())?'定位于 '+new Intl.DateTimeFormat('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',timeZone:'Asia/Taipei'}).format(time):'',reference.accuracy_m?'定位精度约 '+Math.round(reference.accuracy_m)+' 米':''].filter(Boolean).join(' · ');
+ $('reference-meta').textContent=meta;$('reference-meta').hidden=!meta;
+ if(!positionOnly)$('reference-distance-note').textContent='地点直线距离以此为参照；路线距离见出行方案';
+ $('map-legend').hidden=!positionOnly;$('map-legend').firstElementChild.lastChild.textContent=reference.kind==='user'?'最近定位':'参照位置';
+}
+if(model.location_note){$('location-note').hidden=false;$('location-note').textContent=model.location_note;}
+if(model.location_note&&data.locationUpdate){const link=node('a','location-update-link','更新'+(model.location_device==='computer'?'电脑':'手机')+'位置 ↗');link.href=data.locationUpdate.url;link.target='_blank';link.rel='noopener noreferrer';$('location-note').append(document.createElement('br'),link);}
+function routeNotice(extra=''){const notice=[model.route_notice,extra].filter(Boolean).join('\n');$('route-notice').textContent=notice;$('route-notice').hidden=positionOnly||!notice;}
+routeNotice();
+const routeColors={driving:'#167565',transit:'#397eb7',walking:'#a77530',cycling:'#8065a5'};
 function url(point){return 'https://uri.amap.com/marker?'+new URLSearchParams({position:point.location.join(','),name:point.name,src:'dafeiyu',coordinate:'gaode',callnative:'0'});}
 function nativeMode(route){const mode=String(route.mode||'').toLowerCase();return {driving:'car',car:'car',transit:'bus',bus:'bus',walking:'walk',walk:'walk',cycling:'ride',bicycling:'ride',ride:'ride'}[mode]||(/公交|地铁/.test(route.name)?'bus':/步行/.test(route.name)?'walk':/骑行/.test(route.name)?'ride':/驾车/.test(route.name)?'car':'');}
 function updateAmapLink(){
@@ -34,26 +52,28 @@ function updateAmapLink(){
  for(const id of ['amap-open','large-amap-open']){$(id).href=href;$(id).title=title;}
 }
 function facts(values){const dl=node('dl','point-facts');for(const [label,value] of values){if(hasValue(value)){dl.append(node('dt','',label),node('dd','',value));}}return dl;}
-function role(point){const route=model.routes[activeRoute];if(scene==='route'&&route){if(route.origin_id===point.id)return '起点';if(route.destination_id===point.id)return '终点';}return {origin:'起点',destination:'终点',center:'中心',stop:'途经'}[point.role]|| (scene==='route'&&model.points.length===2?(point===model.points[0]?'起点':'终点'):'');}
+function role(point){if(positionOnly)return {origin:'参照',destination:'目标',center:'中心'}[point.role]||'';const route=model.routes[activeRoute];if(scene==='route'&&route){if(route.origin_id===point.id)return '起点';if(route.destination_id===point.id)return '终点';}return {origin:'起点',destination:'终点',center:'中心',stop:'途经'}[point.role]|| (scene==='route'&&model.points.length===2?(point===model.points[0]?'起点':'终点'):'');}
 function markerLabel(point,index){if(panel==='itinerary'){const position=model.days[activeDay]?.stops.findIndex(stop=>stop.point_id===point.id);if(position>=0)return String(position+1);}return role(point)||String(index+1);}
 function detail(index){
  const point=model.points[index],body=$('point-detail-body');body.replaceChildren();
  const badge=role(point);if(badge)body.append(node('span','point-role',badge));body.append(node('h2','point-title',point.name));
  if(point.address)body.append(node('p','point-address',point.address));
+ const relative=reference&&relationship(point);
+ if(relative){const card=node('div','distance-card');card.append(node('span','distance-caption','距 '+reference.name+' · 直线距离'),node('strong','distance-value',point.distance));if(point.direction)card.append(node('span','distance-direction','大致在'+point.direction+'方向'));body.append(card);}
  if(point.photos?.length){const photos=node('div','point-photos');point.photos.forEach((source,i)=>{const button=node('button','photo-thumb');button.type='button';button.setAttribute('aria-label','放大查看 '+point.name+'的照片');const img=node('img');img.src=source;img.alt=point.name+'的地点照片';img.loading='lazy';img.referrerPolicy='no-referrer';img.addEventListener('error',()=>button.remove(),{once:true});button.append(img);button.addEventListener('click',()=>openPhoto(point,i));photos.append(button);});body.append(photos);}
  body.append(facts([['评分',point.rating],['参考消费',point.cost],['营业时间',point.opening_hours],['联系电话',point.phone],
-  [point.distance_kind==='straight'?'直线距离':'距离',point.distance],['出行用时',point.travel_time],['分类',point.category],['商圈',point.business_area],['城市',point.city],...(point.details||[]).map(row=>[row.label,row.value])]));
+  [point.distance_kind==='straight'?'直线距离':'距离',relative?'':point.distance],['出行用时',positionOnly?'':point.travel_time],['分类',point.category],['商圈',point.business_area],['城市',point.city],...(point.details||[]).map(row=>[row.label,row.value])]));
  if(point.note)body.append(node('p','point-note',point.note));
  const link=node('a','point-map-link','在高德中查看 ↗');link.href=url(point);link.target='_blank';link.rel='noopener noreferrer';body.append(link);
  $('detail-back').hidden=scene==='place'&&model.points.length===1;
 }
 function choose(index,pan=true,open=false){
  selected=index;const point=model.points[index];buttons.forEach((button,i)=>button.setAttribute('aria-pressed',String(i===index)));
- markers.forEach((marker,i)=>{marker.getContent().classList.toggle('active',i===index);marker.setzIndex(i===index?200:100);});
- $('selected-number').textContent=role(point)||index+1;$('selected-name').textContent=point.name;$('selected-address').textContent=point.address||point.note||'点击高德查看地点详情';$('selected-link').href=url(point);
+ markers.forEach((marker,i)=>{const content=marker.getContent();content.classList.toggle('active',i===index);(content.querySelector('.map-pin')||content).classList.toggle('active',i===index);marker.setzIndex(i===index?200:100);});
+ $('selected-number').textContent=role(point)||index+1;$('selected-name').textContent=point.name;$('selected-address').textContent=relationship(point)||point.address||point.note||'点击高德查看地点详情';$('selected-link').href=url(point);
  $('selection').hidden=scene==='place'||panel==='routes'||panel==='itinerary';
  if(open){detail(index);showPanel('detail');}
- if(map&&pan)map.setZoomAndCenter(Math.max(map.getZoom(),14),point.location);
+ if(map&&pan){if(positionOnly&&reference)fit();else map.setZoomAndCenter(Math.max(map.getZoom(),14),point.location);}
  updateAmapLink();
 }
 function ordered(){
@@ -80,7 +100,7 @@ model.points.forEach((point,index)=>{
  const button=node('button','place');button.type='button';button.setAttribute('aria-pressed','false');button.setAttribute('aria-label','查看 '+point.name);
  button.append(node('span','place-index',role(point)||String(index+1)));const content=node('span','place-text');content.append(node('strong','',point.name));
  if(point.address)content.append(node('span','place-address',point.address));
- const meta=[point.distance&&((point.distance_kind==='straight'?'直线 ':'')+point.distance),point.rating&&'评分 '+point.rating,point.cost&&'参考 '+point.cost].filter(Boolean);
+ const meta=[point.distance&&((point.distance_kind==='straight'?'直线 ':'')+point.distance),point.direction&&point.direction+'方向',point.rating&&'评分 '+point.rating,point.cost&&'参考 '+point.cost].filter(Boolean);
  if(meta.length)content.append(node('span','place-meta',meta.join(' · ')));else if(point.category)content.append(node('span','place-category',point.category.split(';')[0]));
  if(point.note)content.append(node('span','place-note',point.note));button.append(content,node('span','place-arrow','›'));button.addEventListener('click',()=>choose(index,true,true));$('places').append(button);buttons.push(button);
 });
@@ -94,7 +114,7 @@ function syncMarkers(){
  if(panel==='routes'){const route=model.routes[activeRoute];if(route?.origin_id&&route?.destination_id)visibleIndices=new Set([pointsById.get(route.origin_id)?.index,pointsById.get(route.destination_id)?.index].filter(i=>i!==undefined));}
  markers.forEach((marker,i)=>{marker.getContent().querySelector('span').textContent=markerLabel(model.points[i],i);visibleIndices.has(i)?marker.show():marker.hide();});
 }
-function fit(){if(!map)return;const overlays=[...markers.filter((_,i)=>visibleIndices.has(i)),...lines,...(scene==='explore'?contextOverlays:[])];if(overlays.length)map.setFitView(overlays,false,innerWidth<=620?[78,28,70,28]:[52,28,64,28],16);}
+function fit(){if(!map)return;const overlays=[...markers.filter((_,i)=>visibleIndices.has(i)),...lines,...((positionOnly||scene==='explore')?contextOverlays:[])];if(overlays.length)map.setFitView(overlays,false,innerWidth<=620?[88,56,88,56]:[72,72,88,72],16);}
 function showPanel(name){
  panel=name;for(const [key,id] of Object.entries({places:'place-panel',routes:'route-panel',itinerary:'itinerary-panel',detail:'point-detail'}))$(id).hidden=name!==key;
  for(const key of ['places','routes','itinerary'])$(key+'-tab').setAttribute('aria-pressed',String(name===key||(name==='detail'&&key==='places')));
@@ -103,9 +123,11 @@ function showPanel(name){
 }
 function drawRoutes(routes){
  if(!map)return;if(lines.length)map.remove(lines);lines=[];
- for(const route of routes){if(!route.path?.length)continue;const reference=route.mode==='straight';
-  lines.push(new AMap.Polyline({path:route.path,strokeColor:'#fff',strokeWeight:8,strokeOpacity:.9,lineJoin:'round',zIndex:50}),
-   new AMap.Polyline({path:route.path,strokeColor:reference?'#7a8984':'#167565',strokeWeight:4,strokeOpacity:.95,lineJoin:'round',strokeStyle:reference?'dashed':'solid',showDir:!reference,zIndex:51}));
+ for(const route of routes){const pieces=route.path_segments?.length?route.path_segments:[{mode:route.mode,path:route.path}];
+  for(const piece of pieces){if(!piece.path?.length)continue;const reference=route.mode==='straight',color=routeColors[piece.mode]||routeColors[route.mode]||'#167565';
+   lines.push(new AMap.Polyline({path:piece.path,strokeColor:'#fff',strokeWeight:8,strokeOpacity:.9,lineJoin:'round',zIndex:50}),
+    new AMap.Polyline({path:piece.path,strokeColor:reference?'#7a8984':color,strokeWeight:4,strokeOpacity:.95,lineJoin:'round',strokeStyle:reference?'dashed':'solid',showDir:!reference,zIndex:51}));
+  }
  }
  if(lines.length)map.add(lines);
 }
@@ -115,20 +137,24 @@ function showRoute(index){
  $('route-endpoints').textContent=start&&end?start.name+' → '+end.name:'';$('route-endpoints').hidden=!(start&&end);
  $('route-title').textContent=route.name+' · 方案详情';$('route-note').textContent=route.note||'';$('route-note').hidden=!route.note;
  $('route-primary').replaceChildren();
- for(const [key,label] of [['duration','用时'],['distance','距离']]){if(hasValue(route[key])){const value=node('div','route-primary-item');value.dataset.metric=key;value.append(node('span','',label),node('strong','',route[key]));$('route-primary').append(value);}}
+ for(const [key,label] of [['duration','预计用时'],['distance',route.mode==='straight'?'直线距离':'路线距离']]){if(hasValue(route[key])){const value=node('div','route-primary-item');value.dataset.metric=key;value.append(node('span','',label),node('strong','',route[key]));$('route-primary').append(value);}}
  $('route-primary').hidden=!$('route-primary').children.length;
  const metrics=[route.fare&&'费用 '+route.fare,route.walking_distance&&'步行 '+route.walking_distance].filter(Boolean);$('route-metrics').textContent=metrics.join(' · ');$('route-metrics').hidden=!metrics.length;
  $('route-steps').replaceChildren();for(const step of route.steps||[]){const item=node('li','route-step');item.append(node('strong','',step.line||step.mode||'行程'));const stations=[step.from,step.to].filter(Boolean).join(' → ');if(stations)item.append(node('span','step-stations',stations));if(step.instruction)item.append(node('span','step-instruction',step.instruction));const info=[step.distance,step.duration].filter(Boolean).join(' · ');if(info)item.append(node('span','step-metrics',info));$('route-steps').append(item);}
- $('route-steps').hidden=!(route.steps||[]).length;$('route-steps-panel').hidden=!(route.steps||[]).length;$('route-steps-panel').open=false;$('route-steps-title').textContent=(nativeMode(route)==='bus'?'换乘详情':'分段路线')+' · '+(route.steps||[]).length+' 段';$('route-geometry').textContent=route.path?.length?(route.mode==='straight'?'地图显示直线参考距离':'地图显示所选方案路线'):'地图显示地点位置';
+ $('route-steps').hidden=!(route.steps||[]).length;$('route-steps-panel').hidden=!(route.steps||[]).length;$('route-steps-panel').open=false;$('route-steps-title').textContent=(nativeMode(route)==='bus'?'换乘详情':'分段路线')+' · '+(route.steps||[]).length+' 段';$('route-geometry').textContent=route.geometry_status==='partial'?'地图仅显示已有真实轨迹的路段，缺失路段不连线。':route.path?.length||route.path_segments?.some(part=>part.path?.length)?(route.mode==='straight'?'地图显示直线参考距离':'地图显示所选方案路线'):'地图显示地点位置';
  $('selection').hidden=true;drawRoutes([route]);syncMarkers();fit();updateAmapLink();
 }
 const destinations=[...new Set(model.routes.map(r=>r.destination_id||''))];
 if(destinations.length>1){$('destination-filter').hidden=false;destinations.forEach(id=>{const option=node('option','',pointsById.get(id)?.point.name||'未指定目的地');option.value=id;$('destination-select').append(option);});destination=model.routes[activeRoute]?.destination_id||destinations[0];$('destination-select').value=destination;}
 function filterRoutes(preferred){
  const available=[];model.routes.forEach((route,i)=>{const show=destinations.length<2||(route.destination_id||'')===destination;routeButtons[i].hidden=!show;if(show)available.push(i);});
+ available.forEach((i,rank)=>{routeButtons[i].querySelector('.route-rank').textContent=rank+1;});
+ const requested=model.preferred_mode,found=requested&&available.some(i=>model.routes[i].mode===requested),names={transit:'公交',driving:'驾车',walking:'步行',cycling:'骑行'};
+ $('route-order').textContent=found?'优先查看'+names[requested]+'，其余按预计用时排序':'按预计用时从短到长，点击查看其他方案';
+ routeNotice(requested&&!found&&!model.route_notice?.includes('现有方案')?'当前目的地未取得可展示的'+names[requested]+'方案，已按预计用时展示现有方案。':'');
  showRoute(available.includes(preferred)?preferred:available[0]??0);
 }
-model.routes.forEach((route,index)=>{const button=node('button','route-option');button.type='button';const values=node('span','route-values');values.append(node('strong','',route.name));if(route.duration||route.distance)values.append(node('span','',route.duration||route.distance));button.append(values);button.title=route.note||route.name;button.setAttribute('aria-label',[route.name,route.duration,route.distance].filter(Boolean).join('，'));button.setAttribute('aria-pressed',String(index===0));button.addEventListener('click',()=>showRoute(index));$('routes').append(button);routeButtons.push(button);});
+model.routes.forEach((route,index)=>{const button=node('button','route-option');button.type='button';button.dataset.routeId=route.id;button.dataset.mode=route.mode;button.style.setProperty('--route-color',routeColors[route.mode]||'#167565');const values=node('span','route-values');values.append(node('strong','',route.name),node('span','',[route.duration||'用时未返回',route.distance].filter(Boolean).join(' · ')));button.append(node('span','route-rank',index+1),values,node('span','route-chevron','›'));button.title=route.note||route.name;button.setAttribute('aria-label',[route.name,route.duration,route.distance].filter(Boolean).join('，'));button.setAttribute('aria-pressed',String(index===0));button.addEventListener('click',()=>showRoute(index));$('routes').append(button);routeButtons.push(button);});
 function routesForDay(day){const pairs=new Set(day.stops.slice(0,-1).map((s,i)=>s.point_id+'|'+day.stops[i+1].point_id));return model.routes.filter(r=>r.group===day.id||(!r.group&&pairs.has(r.origin_id+'|'+r.destination_id)));}
 function showDay(index){
  activeDay=index;const day=model.days[index];if(!day)return;[...$('day-tabs').children].forEach((button,i)=>button.setAttribute('aria-pressed',String(i===index)));
@@ -168,8 +194,10 @@ async function load(){
   // an opaque-origin sandbox. Our debounced window handler recreates the map
   // after layout changes without granting the exhibit same-origin access.
   lines=[];contextOverlays=[];map=new AMap.Map('map',{zoom:13,center:model.center?.location||model.points[selected].location,viewMode:'2D',resizeEnable:false,mapStyle:'amap://styles/normal'});map.addControl(new AMap.Scale({position:'LB'}));
-  markers=model.points.map((point,index)=>{const pin=node('div','map-pin');pin.append(node('span','',markerLabel(point,index)));const marker=new AMap.Marker({position:point.location,content:pin,offset:new AMap.Pixel(-14,-30),title:point.name});marker.on('click',()=>choose(index,true,true));return marker;});map.add(markers);
-  if(model.center){const pin=node('div','center-pin','◎');const marker=new AMap.Marker({position:model.center.location,content:pin,title:model.center.name,offset:new AMap.Pixel(-12,-12)});contextOverlays.push(marker);if(model.radius_m)contextOverlays.push(new AMap.Circle({center:model.center.location,radius:model.radius_m,strokeColor:'#167565',strokeWeight:1,strokeOpacity:.6,fillColor:'#83bba5',fillOpacity:.12}));map.add(contextOverlays);}
+  markers=model.points.map((point,index)=>{const pin=node('div','map-pin');pin.append(node('span','',markerLabel(point,index)));let content=pin;if(positionOnly){content=node('div','target-marker');content.append(pin,node('span','target-label',point.name));}const marker=new AMap.Marker({position:point.location,content,offset:new AMap.Pixel(-14,-30),title:point.name});marker.on('click',()=>choose(index,true,true));return marker;});map.add(markers);
+  if(reference&&positionOnly){const pin=node('div','reference-marker');pin.append(node('i','reference-dot'),node('span','reference-label',reference.name));contextOverlays.push(new AMap.Marker({position:reference.location,content:pin,title:reference.name,offset:new AMap.Pixel(-9,-9),zIndex:180}));}
+  if(model.center){if(!reference||model.center.location.some((n,i)=>Math.abs(n-reference.location[i])>0.00001)){const pin=node('div','center-pin','◎');const marker=new AMap.Marker({position:model.center.location,content:pin,title:model.center.name,offset:new AMap.Pixel(-12,-12)});contextOverlays.push(marker);}if(model.radius_m)contextOverlays.push(new AMap.Circle({center:model.center.location,radius:model.radius_m,strokeColor:'#167565',strokeWeight:1,strokeOpacity:.6,fillColor:'#83bba5',fillOpacity:.12}));}
+  if(contextOverlays.length)map.add(contextOverlays);
   $('map-placeholder').hidden=true;$('large-map-error').hidden=true;$('fit').disabled=false;choose(selected,false);filter();
   if(panel==='routes')showRoute(activeRoute);else if(panel==='itinerary')showDay(activeDay);fit();
   map.on('error',()=>{if(current===generation)unavailable('地图服务未能完成加载。地点与出行信息仍可查看。');});

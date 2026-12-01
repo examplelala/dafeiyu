@@ -1,9 +1,11 @@
 """Isolated browser fixture; never starts workers or opens the production DB."""
 import argparse
+import datetime as dt
 import json
 from pathlib import Path
 import shutil
 import sys
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -11,6 +13,8 @@ from serve import Console
 from app.chat_artifacts import ArtifactStore
 from app.amap import search_map
 from app.agent_cards import normalize_message
+from app.route_planner import plan_routes
+from test_route_planner import providers, ORIGIN, DESTINATION
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--base', type=Path, required=True)
@@ -44,7 +48,7 @@ linked_card = normalize_message({'message_id': 'linked-chart-card', 'msg_type': 
             {'tag': 'link', 'property': {'content': '完成数量', 'url': {'url': 'https://work.example.test'+chart['path']}}},
             {'tag': 'br'}, {'tag': 'plain_text', 'property': {'content': '以上为独立测试数据。'}}]}}]}}})})}})
 comparison = {**item, 'title': '多种出行方式 · 对比展示', 'summary': '用户提供的出行数据用于页面验证，地图地点为独立测试数据。',
-              'map': {**item['map'], 'source': '页面验证数据', 'routes': [
+              'map': {**item['map'], 'intent': 'travel', 'source': '页面验证数据', 'routes': [
                   {'name': '驾车', 'mode': 'driving', 'distance': '3.3 km', 'duration': '约 9–10 分钟',
                    'note': '不含实时拥堵', 'path': [point['location'] for point in item['map']['points'][:2]]},
                   {'name': '公交', 'mode': 'transit', 'distance': '3.36 km', 'duration': '约 34 分钟',
@@ -68,15 +72,44 @@ single = store.create({'kind': 'map', 'title': '单地点详情', 'map': {'scene
     'weather': {'title': '天气信息', 'summary': '模拟数据', 'details': [{'label': '风力', 'value': '模拟值'}]}}})
 explore = store.create({'kind': 'map', 'title': '周边探索', 'map': {'scene': 'explore', 'points': scene_points,
     'center': {'name': '已知中心', 'location': scene_points[0]['location']}, 'radius_m': 1500}})
-multi = store.create({'kind': 'map', 'title': '多目的地通勤', 'map': {'scene': 'route', 'points': scene_points, 'routes': [
+multi = store.create({'kind': 'map', 'title': '多目的地通勤', 'map': {'intent': 'travel', 'scene': 'route', 'points': scene_points, 'routes': [
     {'name': '驾车', 'origin_id': 'scene-1', 'destination_id': 'scene-2', 'duration': '20 分钟'},
     {'name': '公交', 'origin_id': 'scene-1', 'destination_id': 'scene-2', 'duration': '40 分钟'},
     {'name': '步行', 'origin_id': 'scene-1', 'destination_id': 'scene-3', 'duration': '30 分钟'}]}})
-itinerary = store.create({'kind': 'map', 'title': '两日行程', 'map': {'scene': 'itinerary', 'points': scene_points,
+itinerary = store.create({'kind': 'map', 'title': '两日行程', 'map': {'intent': 'travel', 'scene': 'itinerary', 'points': scene_points,
     'days': [{'id': 'one', 'label': '第一天', 'stops': [{'point_id': 'scene-1', 'time': '09:00'}, {'point_id': 'scene-2', 'time': '下午'}]},
              {'id': 'two', 'label': '第二天', 'stops': [{'point_id': 'scene-3', 'time': '上午'}]}],
     'routes': [{'name': '步行', 'origin_id': 'scene-1', 'destination_id': 'scene-2', 'group': 'one', 'duration': '15 分钟',
                 'path': [point['location'] for point in scene_points[:2]]}]}})
+reference = {'name': '我的位置（模拟定位）', 'kind': 'user', 'location': [120.13, 30.22],
+             'accuracy_m': 30, 'observed_at': dt.datetime.now(dt.timezone.utc).isoformat()}
+positions = {}
+for name, points, ref in [('single', scene_points[:1], reference), ('multiple', scene_points, reference),
+                          ('pair', scene_points[1:2], {'name': '测试参照点 A', 'kind': 'place', 'location': scene_points[0]['location']}),
+                          ('far', [{'name': '异地测试目标', 'location': [116.4, 39.9]}], reference)]:
+    positions[name] = store.create({'kind': 'map', 'title': '位置关系 · ' + name,
+        'summary': '用于验证交互的模拟地点与定位，不代表用户实际位置。',
+        'map': {'intent': 'position', 'scene': 'place' if len(points) == 1 else 'explore',
+                'source': '独立模拟测试数据', 'points': points, 'reference': ref,
+                'routes': [{'name': '不应展示的公交', 'duration': '模拟用时'}]}})
+positions['unavailable'] = store.create({'kind': 'map', 'title': '定位不可用',
+    'summary': '独立测试数据，未启用定位。', 'map': {'intent': 'position', 'user_location': 'phone', 'points': scene_points[:1]}})
+driving_reference = {}
+for name, path in [('complete', [[120.13, 30.22], [120.14, 30.23], scene_points[0]['location']]), ('unavailable', '')]:
+    driving_reference[name] = store.create({'kind': 'map', 'title': '驾车起点补齐 · 测试',
+        'summary': '用于验证标记与轨迹的模拟数据，不代表真实道路或用户位置。',
+        'map': {'intent': 'travel', 'scene': 'route', 'source': '独立模拟测试数据',
+                'reference': {'name': '模拟起点', 'location': [120.13, 30.22]},
+                'points': [scene_points[0]], 'routes': [{'name': '驾车', 'mode': 'driving',
+                    'distance': '模拟距离', 'duration': '模拟用时', 'path': path}]}})
+route_comparisons = {}
+for key, preferred, options in [('fastest', '', {}), ('prefer_bus', 'transit', {}),
+                                ('bus_missing', 'transit', {'transit_failure': True}),
+                                ('partial', 'transit', {'partial': True})]:
+    with patch('app.amap.query', side_effect=providers(**options)):
+        sample = plan_routes({'origin': ORIGIN, 'destination': DESTINATION, 'preferred_mode': preferred}, args.base)
+    sample.update(title='路线排序与切换 · 模拟测试', summary='独立模拟路线与用时，用于验证排序、优先方式与部分轨迹。')
+    route_comparisons[key] = store.create(sample)
 server = Console(('127.0.0.1', 0), db=args.base / 'isolated.sqlite3', remote_password='fixture-password')
 html = store.create({'kind': 'html', 'title': '交互图表隔离测试', 'html': '''<!doctype html><html><body>
 <button id="counter">点击 0</button><p id="isolation"></p><script>
@@ -85,6 +118,8 @@ let blocked=false;try{parent.document.body; }catch{blocked=true;}
 document.getElementById('isolation').textContent=blocked?'isolated':'unsafe';
 </script></body></html>'''})
 print(json.dumps({'port': server.server_port, 'map': receipt, 'chart': chart, 'diagram': diagram, 'long_diagram': long_diagram, 'linked_card': linked_card, 'comparison': comparison_receipt, 'html': html,
+                  'positions': positions, 'driving_reference': driving_reference,
+                  'route_comparisons': route_comparisons,
                   'scenes': {'place': single, 'explore': explore, 'route': multi, 'itinerary': itinerary}}), flush=True)
 try:
     server.serve_forever()

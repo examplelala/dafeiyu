@@ -34,7 +34,7 @@ from app.application import Application
 from core.infrastructure.pump import MessagePump
 
 
-from app.pages import LOGIN_PAGE, login_page, local_window_destination
+from app.pages import LOGIN_PAGE, login_page, local_window_destination, login_destination
 
 
 def session_token(password):
@@ -264,8 +264,12 @@ class Handler(BaseHTTPRequestHandler):
             if path.startswith("/api/"):
                 return self.reply(401, {"error": "请先输入访问口令登录"})
             query=urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+            if path == '/location-update':
+                device = query.get('device', ['auto'])[0]
+                if device in ('phone', 'computer', 'auto'):
+                    return self.redirect('/login?location=' + device)
             identity=query.get('window',[''])[0]
-            if query.get('view')==['local-windows'] and local_window_destination(identity)!='/':
+            if query.get('view') in (['local-windows'], ['daxiaojie'], ['hakimi']) and local_window_destination(identity)!='/':
                 return self.redirect('/login?window='+identity)
             return self.redirect("/login")
         try:
@@ -299,10 +303,10 @@ class Handler(BaseHTTPRequestHandler):
                 fields = urllib.parse.parse_qs(self.rfile.read(size).decode())
                 value = fields.get("password", [""])[0]
                 if self.server.remote_password and secrets.compare_digest(value, self.server.remote_password):
-                    return self.redirect(local_window_destination(fields.get("window", [""])[0]), session=True)
+                    return self.redirect(login_destination(fields.get("window", [""])[0], fields.get('location', [''])[0]), session=True)
             except (ValueError, UnicodeError):
                 pass
-            return self.reply(401, login_page("口令不正确，请重新输入。", locals().get("fields", {}).get("window", [""])[0]).encode(), "text/html; charset=utf-8")
+            return self.reply(401, login_page("口令不正确，请重新输入。", locals().get("fields", {}).get("window", [""])[0], locals().get('fields', {}).get('location', [''])[0]).encode(), "text/html; charset=utf-8")
         if not self.authenticated():
             return self.reply(401, {"error": "请先登录"})
         if not secrets.compare_digest(self.headers.get("X-Reminder-Token", ""), self.server.token):
@@ -311,7 +315,7 @@ class Handler(BaseHTTPRequestHandler):
             size = int(self.headers.get("Content-Length", "0"))
             max_size = (524288 if self.path == "/api/inspection/import" else 262144 if self.path == "/api/auto/create" else 65536 if self.path == "/api/fish/memory"
                         # Up to 4 images (10 MB each, base64 encoded) for 白龙 / 大小姐.
-                        else 56 * 1024 * 1024 if (re.fullmatch(r"/api/agents/[a-z]+/send", self.path) or re.fullmatch(r"/api/local-windows/[a-f0-9]{32}/send", self.path)) else 16384)
+                        else 56 * 1024 * 1024 if (re.fullmatch(r"/api/agents/[a-z]+/send", self.path) or re.fullmatch(r"/api/local-windows/[a-f0-9]{32}/send", self.path) or re.fullmatch(r"/api/agents/hakimi/windows/[a-f0-9]{32}/send", self.path)) else 16384)
             if not 0 <= size <= max_size:
                 return self.reply(413, {"error": "请求过大"})
             body = json.loads(self.rfile.read(size) or b"{}")
@@ -329,12 +333,12 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(500, {"error": str(exc)})
 
     def do_PATCH(self):
-        if not self.path.startswith('/api/local-windows/'):
+        if not self.path.startswith(('/api/local-windows/', '/api/agents/hakimi/windows/')):
             return self.reply(405, {'error': '不支持此操作'})
         return self.do_POST()
 
     def do_DELETE(self):
-        if not self.path.startswith('/api/local-windows/'):
+        if not self.path.startswith(('/api/local-windows/', '/api/agents/hakimi/windows/')):
             return self.reply(405, {'error': '不支持此操作'})
         return self.do_POST()
 

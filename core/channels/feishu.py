@@ -122,6 +122,14 @@ def _call(args, key, run, config, timeout=45):
     except (RuntimeError, ValueError, TypeError, AttributeError) as exc:
         raise SendError("发送响应无法解析，结果待核对", uncertain=True) from exc
     if process.returncode or envelope.get("ok") is not True:
+        error = envelope.get('error')
+        if isinstance(error, dict) and error.get('type') == 'network' and not message_id:
+            message = str(error.get('message') or '')
+            # This CLI error identifies a failed TCP connection to the OAuth
+            # token endpoint, before it can submit the message request.
+            if ('https://accounts.feishu.cn/oauth/v3/token' in message
+                    and 'dial tcp:' in message):
+                raise SendError('飞书登录服务暂时无法连接，消息尚未发送，将稍后重试。')
         raise SendError(_error(envelope) or "飞书拒绝了这次发送", uncertain=True)
     if not message_id:
         raise SendError("发送响应未返回消息 ID，结果待核对", uncertain=True)

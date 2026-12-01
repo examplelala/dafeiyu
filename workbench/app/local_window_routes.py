@@ -3,31 +3,38 @@ import json
 import re
 import time
 import urllib.parse
+from . import agent_chat
 from .agent_bridge import BridgeUnavailable
 from .local_windows import WindowConflict
 
 PREFIX='/api/local-windows'
 
 
-def handle(handler,path,body=None):
+def handle(handler,path,body=None,agent_id='daxiaojie',prefix=PREFIX):
     service=handler.server.local_windows()
     verb=handler.command
-    suffix=path[len(PREFIX):].strip('/')
+    suffix=path[len(prefix):].strip('/')
     parts=suffix.split('/') if suffix else []
     try:
         if verb=='GET' and not parts:
-            return handler.reply(200,service.listing(urllib.parse.parse_qs(urllib.parse.urlsplit(handler.path).query).get("archived")==["1"]))
+            return handler.reply(200,service.listing(urllib.parse.parse_qs(urllib.parse.urlsplit(handler.path).query).get("archived")==["1"],agent_id=agent_id))
+        service.require_agent(agent_id)
+        if verb=='GET' and parts==['quota']:
+            return handler.reply(200,agent_chat.quota(agent_id))
         if verb=='GET' and parts==['events']:
-            service.require();return stream(handler,service)
+            service.require();return stream(handler,service,agent_id=agent_id)
         service.require()
         if verb=='POST' and not parts:
-            return handler.reply(201,service.create(body.get('title',''),body.get('title_source')))
+            return handler.reply(201,service.create(body.get('title',''),body.get('title_source'),agent_id=agent_id))
         if not parts:return handler.reply(405,{'error':'不支持此操作'})
         identity=parts[0]
+        if verb=='GET' and parts[1:]==['owner']:
+            return handler.reply(200,{'agent_id':service.window(identity,archived=True)['agent_id']})
+        if service.window(identity,archived=True)['agent_id']!=agent_id: raise ValueError('窗口不属于此助手')
         if verb=='GET' and len(parts)==1 or verb=='GET' and parts[1:]==['messages']:
             return handler.reply(200,service.snapshot(identity))
         if verb=='GET' and parts[1:]==['events']:
-            service.window(identity);return stream(handler,service,identity)
+            service.window(identity);return stream(handler,service,identity,agent_id=agent_id)
         # /id/media/turn/source/index contains five segments.
         if verb=='GET' and len(parts)==5 and parts[1]=='media':
             raw,mime,name=service.media(identity,parts[2],parts[3],int(parts[4]))
@@ -47,6 +54,9 @@ def handle(handler,path,body=None):
             return handler.reply(202,result)
         if verb=='POST' and len(parts)==4 and parts[1]=='permissions' and parts[3]=='resolve':
             return handler.reply(202,service.resolve(identity,parts[2],body.get('action'),body.get('answer')))
+        if verb=='POST' and parts[1:]==['restore']:
+            if body: raise ValueError('移出归档不需要额外参数')
+            return handler.reply(200,service.restore(identity))
         if verb=='POST' and parts[1:]==['archive'] or verb=='DELETE' and len(parts)==1:
             return handler.reply(200,service.archive(identity,delete_remote=verb=='DELETE'))
         return handler.reply(404,{'error':'窗口接口不存在'})
@@ -55,7 +65,7 @@ def handle(handler,path,body=None):
     except (ValueError,TypeError,KeyError):return handler.reply(400,{'error':'请求无效或窗口不存在'})
 
 
-def stream(handler,service,identity=None):
+def stream(handler,service,identity=None,agent_id='daxiaojie'):
     query=urllib.parse.parse_qs(urllib.parse.urlsplit(handler.path).query)
     try:after=int(handler.headers.get('Last-Event-ID') or query.get('after',['0'])[0])
     except ValueError:raise ValueError('事件游标无效') from None
@@ -74,8 +84,8 @@ def stream(handler,service,identity=None):
             with service.store.connect() as db:
                 high=db.execute('SELECT COALESCE(MAX(seq),0) FROM local_window_events').fetchone()[0]
                 if after>high:after=0;send('reset',{},0)
-                rows=db.execute('SELECT seq,window_id FROM local_window_events WHERE seq>? '+('AND window_id=? ' if identity else '')+'ORDER BY seq LIMIT 200',
-                                (after,identity) if identity else (after,)).fetchall()
+                rows=db.execute('SELECT seq,window_id FROM local_window_events WHERE seq>? AND window_id IN (SELECT id FROM local_windows WHERE agent_id=?) '+('AND window_id=? ' if identity else '')+'ORDER BY seq LIMIT 200',
+                                (after,agent_id,identity) if identity else (after,agent_id)).fetchall()
             if rows:
                 # Raw frames are durable server-side. Browsers receive bounded invalidations.
                 for row in rows:send('changed',{'window_id':row['window_id']},row['seq']);after=row['seq']

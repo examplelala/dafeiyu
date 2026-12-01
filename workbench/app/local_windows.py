@@ -11,6 +11,7 @@ import threading
 import time
 import uuid
 from .agent_bridge import AgentBridge, BridgeUnavailable
+from .reply_footer import antigravity_context_remaining, claude_context_remaining, lines as reply_footer_lines
 
 LOG = logging.getLogger(__name__)
 ACTIVE = ('sending', 'accepted', 'running', 'waiting', 'unknown', 'stopping')
@@ -68,19 +69,26 @@ class WindowConflict(ValueError): pass
 
 
 class LocalWindows:
-    def __init__(self, store, bridge_factory=AgentBridge, start=True):
+    def __init__(self, store, bridge_factory=AgentBridge, start=True, *, title_reader=None, title_generator=None, title_clock=time.monotonic):
         self.store = store
         path = store.path.parent/'input-secrets'/'local-windows'/'bridge.json'
         try: self.config = json.loads(path.read_text('utf-8-sig'))
         except (OSError, ValueError): self.config = {}
         self.enabled = self.config.get('enabled') is True
+        self.assistants = {'daxiaojie': {'project': self.config.get('project', ''), 'name': '大小姐'}}
+        for key, value in self.config.get('assistants', {}).items():
+            if key == 'hakimi' and isinstance(value, dict) and value.get('enabled') is True and value.get('project'):
+                self.assistants[key] = dict(value, name='哈基米')
         self.changed = threading.Condition(threading.RLock())
         self.mutation = threading.RLock()
         self.stopped = threading.Event()
         self.bridge = None
         self.thread = None
+        self.titles = None
         if self.enabled:
             self._schema()
+            from .local_window_titles import WindowTitles
+            self.titles = WindowTitles(self, title_reader, title_generator, title_clock)
             self.bridge = bridge_factory(self.config, self.receive, self.connection_changed)
             if start:
                 self.bridge.start()
@@ -108,6 +116,9 @@ class LocalWindows:
               CREATE TABLE IF NOT EXISTS local_window_pushes (
                 window_id TEXT NOT NULL,turn_id TEXT NOT NULL,message_id TEXT NOT NULL,created_at TEXT NOT NULL,
                 PRIMARY KEY(window_id,turn_id));
+              CREATE TABLE IF NOT EXISTS local_window_title_jobs (
+                window_id TEXT PRIMARY KEY REFERENCES local_windows(id),state TEXT NOT NULL,
+                started_at TEXT NOT NULL,finished_at TEXT,error TEXT NOT NULL DEFAULT '');
             ''')
             columns = {row['name'] for row in db.execute('PRAGMA table_info(local_windows)')}
             if 'title_source' not in columns:
@@ -115,10 +126,13 @@ class LocalWindows:
                 db.execute("ALTER TABLE local_windows ADD COLUMN title_source TEXT NOT NULL DEFAULT 'auto'")
                 db.execute("UPDATE local_windows SET title_source='custom' "
                            "WHERE title<>'新窗口' AND title NOT GLOB '本地窗口 [0-9][0-9]'")
+            if 'agent_id' not in columns:
+                db.execute("ALTER TABLE local_windows ADD COLUMN agent_id TEXT NOT NULL DEFAULT 'daxiaojie'")
+            db.execute('CREATE INDEX IF NOT EXISTS idx_local_windows_agent ON local_windows(agent_id,archived)')
             # Windows started before auto-naming keep their default title; name them now.
             for row in db.execute("SELECT w.id,w.title,t.text FROM local_windows w JOIN local_window_turns t "
                                   "ON t.id=(SELECT id FROM local_window_turns WHERE window_id=w.id ORDER BY rowid LIMIT 1) "
-                                  "WHERE w.title_source='auto'").fetchall():
+                                  "WHERE w.title_source='auto' AND (w.title='新窗口' OR w.title GLOB '本地窗口 *')").fetchall():
                 title = self._auto_title(row['text'], 0)
                 if title and title != row['title']:
                     db.execute('UPDATE local_windows SET title=? WHERE id=?', (title, row['id']))
@@ -136,6 +150,21 @@ class LocalWindows:
     def require(self):
         if not self.enabled: raise WindowConflict('本地窗口功能未开启')
 
+    def require_agent(self, agent_id):
+        self.require()
+        if agent_id not in self.assistants: raise ValueError('助手窗口未开启')
+
+    def _project(self, window):
+        self.require_agent(window['agent_id'])
+        return self.assistants[window['agent_id']]['project']
+
+    def _rest(self, window, method, path='/bridge/sessions', *, query=None, body=None):
+        query = dict(query or {}, project=self._project(window))
+        return self.bridge.rest(method, path, query=query, body=body)
+
+    def _send(self, window, payload):
+        self.bridge.send(dict(payload, project=self._project(window)))
+
     def window(self, identity, db=None, archived=False):
         self.require()
         if not isinstance(identity, str) or not ID.fullmatch(identity): raise ValueError('窗口不存在')
@@ -145,18 +174,19 @@ class LocalWindows:
         if not row or row['archived'] and not archived: raise ValueError('窗口不存在或已归档')
         return dict(row)
 
-    def listing(self, archived=False):
+    def listing(self, archived=False, agent_id='daxiaojie'):
         if not self.enabled: return {'enabled': False, 'connected': False, 'windows': []}
+        self.require_agent(agent_id)
         with self.store.connect() as db:
-            rows = [dict(r) for r in db.execute('SELECT w.*,(SELECT COUNT(*) FROM local_window_turns t WHERE t.window_id=w.id) AS turn_count FROM local_windows w WHERE archived=? ORDER BY number', (int(archived),))]
+            rows = [dict(r) for r in db.execute('SELECT w.*,(SELECT COUNT(*) FROM local_window_turns t WHERE t.window_id=w.id) AS turn_count FROM local_windows w WHERE archived=? AND agent_id=? ORDER BY number', (int(archived),agent_id))]
             for row in rows:
                 latest = db.execute('SELECT id,status,error FROM local_window_turns WHERE window_id=? ORDER BY rowid DESC LIMIT 1', (row['id'],)).fetchone()
                 row['latest_turn'] = dict(latest) if latest else None
                 row['connected'] = self.connected
         return {'enabled': True, 'connected': self.connected, 'windows': rows, 'shared_directory': True}
 
-    def create(self, title='', title_source=None):
-        self.require()
+    def create(self, title='', title_source=None, agent_id='daxiaojie'):
+        self.require_agent(agent_id)
         if not self.connected: raise BridgeUnavailable('Bridge 未连接，暂时不能新建窗口')
         title = self._title(title)
         if title_source not in (None, 'auto', 'custom'): raise ValueError('窗口名称来源无效')
@@ -169,8 +199,8 @@ class LocalWindows:
             with self.store.connect() as db:
                 db.execute('BEGIN IMMEDIATE')
                 number = db.execute('SELECT COALESCE(MAX(number),0)+1 FROM local_windows').fetchone()[0]
-                db.execute('INSERT INTO local_windows(id,number,title,session_key,created_at,updated_at,title_source) VALUES(?,?,?,?,?,?,?)',
-                           (identity, number, title or f'本地窗口 {number:02}', 'web:daxiaojie:'+identity, stamp, stamp, title_source))
+                db.execute('INSERT INTO local_windows(id,number,title,session_key,created_at,updated_at,title_source,agent_id) VALUES(?,?,?,?,?,?,?,?)',
+                           (identity, number, title or f'本地窗口 {number:02}', 'web:'+agent_id+':'+identity, stamp, stamp, title_source, agent_id))
             try:
                 self._provision(self.window(identity))
             except BridgeUnavailable:
@@ -186,7 +216,7 @@ class LocalWindows:
 
     @staticmethod
     def _auto_title(text, images):
-        """A short tab name from the first message, used until the owner renames it."""
+        """A temporary tab name until a native/generated title or owner rename."""
         if not isinstance(text, str): return ''
         line = next((part for part in (value.strip() for value in text.splitlines()) if part), '')
         value = ' '.join(line.split())
@@ -194,10 +224,10 @@ class LocalWindows:
         return value[:AUTO_TITLE_LIMIT-1]+'…' if len(value)>AUTO_TITLE_LIMIT else value
 
     def _provision(self, window):
-        data = self.bridge.rest('GET', query={'session_key': window['session_key']})
+        data = self._rest(window, 'GET', query={'session_key': window['session_key']})
         sessions = data.get('sessions') or []
         if len(sessions)>1: raise WindowConflict('窗口存在多个远端会话，请先核对，未自动切换')
-        session = sessions[0] if sessions else self.bridge.rest('POST', body={'session_key':window['session_key'],'name':window['title']})
+        session = sessions[0] if sessions else self._rest(window, 'POST', body={'session_key':window['session_key'],'name':window['title']})
         with self.store.connect() as db:
             db.execute("UPDATE local_windows SET session_id=?,status='ready',updated_at=? WHERE id=?", (session['id'], now(), window['id']))
             self._event(db, window['id'], '', 'window', {})
@@ -244,7 +274,7 @@ class LocalWindows:
                         self._event(db,identity,turn,'window',{})
                 self._event(db,identity,turn,'user',{'text':text})
             try:
-                self.bridge.send({'type':'message','msg_id':turn,'reply_ctx':turn,'session_key':window['session_key'],
+                self._send(window, {'type':'message','msg_id':turn,'reply_ctx':turn,'session_key':window['session_key'],
                                   'user_id':identity,'user_name':'网页用户','content':text,'images':images})
             except Exception:
                 with self.store.connect() as db:
@@ -277,7 +307,7 @@ class LocalWindows:
                 db.execute("UPDATE local_window_turns SET status=?,boot_id=? WHERE id=? AND status IN ('sending','unknown')",('accepted' if frame.get('status')=='accepted' else 'sending',frame.get('boot_id',''),ctx))
             elif kind=='turn_result':
                 if turn['status'] in ('completed','failed','stopped','interrupted'):return
-                status='completed' if frame.get('status')=='completed' else 'failed'
+                status='completed' if frame.get('status')=='completed' else 'stopped' if turn['status']=='stopping' else 'failed'
                 db.execute('UPDATE local_window_turns SET status=?,final_text=?,error=?,boot_id=?,finished_at=? WHERE id=?',
                     (status,frame.get('final_text',''),str(frame.get('error',''))[:1000],frame.get('boot_id',''),now(),ctx))
             elif kind=='typing_start':
@@ -297,7 +327,7 @@ class LocalWindows:
             with self.store.connect() as db:
                 turn=db.execute('SELECT * FROM local_window_turns WHERE window_id=? ORDER BY rowid DESC LIMIT 1',(identity,)).fetchone()
             request=turn['id'] if turn else ''
-            detail=self.bridge.rest('GET','/bridge/sessions/'+window['session_id'],query={'session_key':window['session_key'],'request_id':request})
+            detail=self._rest(window, 'GET','/bridge/sessions/'+window['session_id'],query={'session_key':window['session_key'],'request_id':request})
             if detail.get('turn') and turn and turn['status'] in ACTIVE:
                 self.receive(detail['turn'])
             with self.store.connect() as db:
@@ -305,11 +335,12 @@ class LocalWindows:
                 if turn and turn['status'] in ACTIVE:
                     fresh=db.execute('SELECT status FROM local_window_turns WHERE id=?',(request,)).fetchone()['status']
                     if fresh in ACTIVE:
-                        if not detail.get('busy') and not detail.get('turn'):
+                        if turn['status']=='stopping' and not detail.get('busy'):
+                            # An explicit stop is confirmed by an idle engine, even without a cached result.
+                            db.execute("UPDATE local_window_turns SET status='stopped',finished_at=? WHERE id=?",(now(),request))
+                        elif not detail.get('busy') and not detail.get('turn'):
                             # A restarted server cannot prove whether a submission executed.
                             db.execute("UPDATE local_window_turns SET status='interrupted',error='执行状态无法恢复；请核对已有产物后继续，未自动重发',finished_at=? WHERE id=?",(now(),request))
-                        elif turn['status']=='stopping' and not detail.get('busy'):
-                            db.execute("UPDATE local_window_turns SET status='stopped',finished_at=? WHERE id=?",(now(),request))
                         else:
                             status='waiting' if detail.get('permission') else ('running' if detail.get('busy') else fresh)
                             db.execute('UPDATE local_window_turns SET status=? WHERE id=?',(status,request))
@@ -328,7 +359,7 @@ class LocalWindows:
             if not allowed: raise ValueError('审批操作无效')
             if action=='askq:answer' and (not isinstance(answer,str) or not answer.strip() or len(answer)>3000):raise ValueError('请输入有效回答')
             window=snap['window'];turn=snap['turns'][-1]
-            self.bridge.send({'type':'card_action','session_key':window['session_key'],'reply_ctx':turn['id'],
+            self._send(window, {'type':'card_action','session_key':window['session_key'],'reply_ctx':turn['id'],
                               'request_id':request_id,'action':action,'answer':answer or ''})
             # Remain pending until the engine confirms removal/change of the request.
             with self.store.connect() as db:self._event(db,identity,turn['id'],'permission_submitted',{'request_id':request_id,'action':action,'answer':answer or ''})
@@ -341,7 +372,7 @@ class LocalWindows:
                 turn=db.execute('SELECT * FROM local_window_turns WHERE window_id=? ORDER BY rowid DESC LIMIT 1',(identity,)).fetchone()
                 if not turn or turn['status'] not in ACTIVE:return {'stopped':True}
                 db.execute("UPDATE local_window_turns SET status='stopping' WHERE id=?",(turn['id'],))
-            self.bridge.send({'type':'message','msg_id':uuid.uuid4().hex,'reply_ctx':turn['id'],
+            self._send(window, {'type':'message','msg_id':uuid.uuid4().hex,'reply_ctx':turn['id'],
                               'session_key':window['session_key'],'user_id':identity,'content':'/stop'})
         return {'stopping':True}
 
@@ -352,15 +383,31 @@ class LocalWindows:
             detail=self.reconcile(identity)
             if detail.get('busy'):raise WindowConflict('请先停止正在执行的任务，再归档窗口')
             if delete_remote:
-                self.bridge.rest('DELETE','/bridge/sessions/'+window['session_id'],query={'session_key':window['session_key']})
+                self._rest(window, 'DELETE','/bridge/sessions/'+window['session_id'],query={'session_key':window['session_key']})
             with self.store.connect() as db:
                 db.execute('UPDATE local_windows SET archived=1,updated_at=? WHERE id=?',(now(),identity))
                 self._event(db,identity,'','archived',{})
         return {'archived':True}
 
+    def restore(self, identity):
+        """Unhide the original session without creating or running a replacement."""
+        with self.mutation:
+            window = self.window(identity, archived=True)
+            if window['archived']:
+                if not self.connected:
+                    raise BridgeUnavailable('请连接恢复后移出归档，以核对原会话')
+                data = self._rest(window, 'GET', query={'session_key': window['session_key']})
+                if not any(s.get('id') == window['session_id'] for s in (data.get('sessions') or [])):
+                    raise WindowConflict('原会话已不存在，记录仍保留，无法恢复为可聊天窗口')
+                with self.store.connect() as db:
+                    db.execute('UPDATE local_windows SET archived=0,updated_at=? WHERE id=?', (now(), identity))
+                    self._event(db, identity, '', 'restored', {})
+        return self.snapshot(identity)
+
     def snapshot(self, identity):
         with self.store.connect() as db:
             window=self.window(identity,db,archived=True)
+            media_base = '/api/local-windows' if window['agent_id']=='daxiaojie' else '/api/agents/'+window['agent_id']+'/windows'
             turns=[dict(r) for r in db.execute('SELECT * FROM (SELECT rowid AS ordering,* FROM local_window_turns WHERE window_id=? ORDER BY rowid DESC LIMIT 100) ORDER BY ordering',(identity,))]
             events=[dict(r) for r in db.execute('SELECT * FROM (SELECT * FROM local_window_events WHERE window_id=? ORDER BY seq DESC LIMIT 1000) ORDER BY seq',(identity,))]
             permission=None;submitted=None
@@ -373,7 +420,7 @@ class LocalWindows:
             for turn in turns:
                 images=json.loads(turn.pop('images'));turn.pop('ordering',None)
                 messages.append({'id':'user:'+turn['id'],'sender':'user','type':'text','text':turn['text'],
-                    'images':[f'/api/local-windows/{identity}/media/{turn["id"]}/input/{i}' for i in range(len(images))]})
+                    'images':[f'{media_base}/{identity}/media/{turn["id"]}/input/{i}' for i in range(len(images))]})
                 terminal=turn['status'] in ('completed','failed','stopped','interrupted')
                 preview=None;progress=None;notes=[]
                 for event in events:
@@ -393,7 +440,7 @@ class LocalWindows:
                         elif text and text!=turn['final_text']:notes.append({'kind':'info','text':text})
                     elif kind in ('image','file'):
                         messages.append({'id':eid,'sender':'bot','type':kind,'text':payload.get('file_name') or '附件',
-                            'url':f'/api/local-windows/{identity}/media/{turn["id"]}/{event["seq"]}/0'})
+                            'url':f'{media_base}/{identity}/media/{turn["id"]}/{event["seq"]}/0'})
                 records=dict(progress or {'items': [], 'truncated': False})
                 if progress is None:records['items']=notes[-200:]
                 records['state']=turn['status']
@@ -402,12 +449,19 @@ class LocalWindows:
                                  'type':'progress','progress':records})
                 if terminal:
                     text=turn['final_text'] or turn['error'] or ('任务已停止' if turn['status']=='stopped' else '本轮没有文字结果')
+                    if window['agent_id'] == 'daxiaojie':
+                        context = claude_context_remaining(window.get('agent_session_id'), turn.get('finished_at'))
+                    elif window['agent_id'] == 'hakimi':
+                        context = antigravity_context_remaining(window.get('agent_session_id'), turn.get('finished_at'))
+                    else:
+                        context = ''
+                    footer=reply_footer_lines(window['agent_id'], records.get('duration'), context)
                     if turn['status']=='completed' and turn['final_text']:
                         # A finished answer is a normal reply, not a titled card.
-                        messages.append({'id':'result:'+turn['id'],'sender':'bot','type':'text','text':turn['final_text']})
+                        messages.append({'id':'result:'+turn['id'],'sender':'bot','type':'text','text':turn['final_text'],'footer':footer})
                     else:
                         messages.append({'id':'result:'+turn['id'],'sender':'bot','type':'card','text':text,
-                            'card':{'title':'执行状态','markdown':text,'color':'orange'}})
+                            'card':{'title':'执行状态','markdown':text,'color':'orange'},'footer':footer})
                 elif preview: messages.append(preview)
             pushes=[dict(r) for r in db.execute('SELECT p.turn_id,d.status,d.receipt,d.error FROM local_window_pushes p JOIN message_deliveries d ON d.message_id=p.message_id AND d.channel=\'feishu\' WHERE p.window_id=?',(identity,))]
             cursor=db.execute('SELECT COALESCE(MAX(seq),0) FROM local_window_events WHERE window_id=?',(identity,)).fetchone()[0]
@@ -448,10 +502,12 @@ class LocalWindows:
                         for turn in turns:self.queue_push(identity,turn,automatic=True)
                     except BridgeUnavailable:break
                     except ValueError:continue
+                self.titles.poll()
             except Exception:LOG.exception('Local-window reconciliation failed')
 
     def close(self):
         self.stopped.set()
         if self.bridge:self.bridge.close()
         if self.thread:self.thread.join(15)
+        if self.titles:self.titles.close()
         with self.changed:self.changed.notify_all()

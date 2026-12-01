@@ -9,7 +9,7 @@ import re
 import tempfile
 import uuid
 
-from .map_schema import coordinate, text, timestamp, validate_map
+from .map_schema import coordinate, reference_point, text, timestamp, validate_map
 from .visual_schema import validate_chart, validate_diagram
 
 BASE = Path(__file__).resolve().parents[1]
@@ -29,6 +29,109 @@ VISUAL_CSP = (
     "script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; "
     "connect-src 'none'; font-src 'none'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'"
 )
+
+
+def complete_travel_endpoints(data):
+    """Use an explicit origin, or a validated reference, only when unambiguous."""
+    points, routes = data.get('points'), data.get('routes')
+    if (data.get('intent') != 'travel' or not isinstance(points, list) or not isinstance(routes, list)
+            or not all(isinstance(point, dict) for point in points)
+            or not all(isinstance(route, dict) for route in routes)):
+        return data
+    missing = [route for route in routes if not route.get('origin_id')]
+    if not missing:
+        return data
+    points = [dict(point, id=point.get('id') or 'point-%d' % (i+1)) for i, point in enumerate(points)]
+    routes = [dict(route) for route in routes]
+    origins = [point for point in points if point.get('role') in ('origin', '起点', 'start')]
+    if len(origins) > 1:
+        raise ValueError('多个起点的出行图必须明确提供 origin_id，不能猜测路线起点')
+    reference = data.get('reference')
+    origin = origins[0] if len(origins) == 1 else None
+    if not origins and reference:
+        for point in points:
+            if (point.get('role') not in ('destination', '终点', 'end')
+                    and (point.get('role') in ('center', '中心', '中心点') or point.get('name') == reference['name'])
+                    and coordinate(point.get('location')) == reference['location']):
+                origin = point
+                break
+        if origin is None:
+            identifiers = {point['id'] for point in points}
+            identifier = 'reference-origin'
+            while identifier in identifiers:
+                identifier += '-1'
+            origin = {'id': identifier, 'name': reference['name'], 'location': reference['location'],
+                      'details': [{'label': '定位时间', 'value': reference['observed_at']}] if reference.get('observed_at') else []}
+            if reference.get('accuracy_m'):
+                origin['details'].append({'label': '定位精度', 'value': '约 %g 米' % reference['accuracy_m']})
+            points.append(origin)
+        origin['role'] = 'origin'
+    if origin is None:
+        return data
+    for route in routes:
+        if route.get('origin_id'):
+            continue
+        route['origin_id'] = origin['id']
+        if not route.get('destination_id'):
+            others = [point for point in points if point['id'] != origin['id']]
+            destinations = [point for point in others if point.get('role') in ('destination', '终点', 'end')]
+            candidates = destinations if len(destinations) == 1 else others
+            if len(candidates) != 1:
+                raise ValueError('多个目的地的出行图必须明确提供 destination_id，不能猜测路线终点')
+            route['destination_id'] = candidates[0]['id']
+    return dict(data, points=points, routes=routes)
+
+
+def prepare_map(data, base):
+    """Resolve an opted-in device reference once; historic reads stay snapshots."""
+    if not isinstance(data, dict):
+        raise ValueError('地图数据必须为对象')
+    data = dict(data)
+    data.setdefault('intent', 'position')
+    device = data.pop('user_location', None)
+    if device is not None:
+        if device not in ('phone', 'computer'):
+            raise ValueError('user_location 必须为 phone 或 computer')
+        if data.get('reference') is not None:
+            raise ValueError('用户位置与指定参照点只能选择一种')
+        from core.location import read_location
+        status = read_location(Path(base) / 'reminder.sqlite3', kind=device)
+        if status['usable']:
+            fix = status['fix']
+            data['reference'] = {'name': '我的位置（%s最近定位）' % ('手机' if device == 'phone' else '电脑'),
+                'kind': 'user', 'location': [fix['longitude'], fix['latitude']],
+                'observed_at': fix['observed_at'], 'accuracy_m': fix['accuracy_m']}
+        else:
+            data['location_note'] = '暂时无法取得有效定位。' + status['reason']
+            data['location_device'] = device
+    reference = data.get('reference')
+    if isinstance(reference, dict) and reference.get('kind') == 'user':
+        from core.location import MAX_AGE, MAX_ACCURACY, parse_time
+        import datetime as dt
+        try:
+            age = dt.datetime.now(dt.timezone.utc) - parse_time(reference['observed_at'])
+            accuracy = reference['accuracy_m']
+            usable = (dt.timedelta(minutes=-2) <= age <= MAX_AGE
+                      and not isinstance(accuracy, bool) and isinstance(accuracy, (int, float))
+                      and 0 < accuracy <= MAX_ACCURACY)
+        except (KeyError, ValueError, TypeError):
+            usable = False
+        if not usable:
+            data.pop('reference')
+            data['location_note'] = '暂时无法取得有效定位：定位时间或精度不满足要求，请刷新设备定位。'
+            data['location_device'] = device or 'phone'
+    if (device is not None or isinstance(reference, dict) and reference.get('kind') == 'user') and 'reference' not in data:
+        points = data.get('points', [])
+        if isinstance(points, list):
+            data['points'] = [{k: v for k, v in point.items() if k not in (
+                'distance', 'distance_m', 'distance_kind', 'travel_time')} if isinstance(point, dict) else point for point in points]
+    if data.get('reference') is not None:
+        data['reference'] = reference_point(data['reference'])
+    normalized = validate_map(complete_travel_endpoints(data))
+    for route in normalized['routes']:
+        if route['mode'] != 'straight' and route['geometry_status'] == 'unavailable' and '未取得路线轨迹' not in route['note']:
+            route['note'] = (route['note'] + '\n' if route['note'] else '') + '未取得路线轨迹，地图仅显示已确认地点和出行信息。'
+    return normalized
 
 
 def visual_document(kind, item=None):
@@ -83,7 +186,7 @@ class ArtifactStore:
                 'title': text(payload.get('title', '交互展示'), 120),
                 'summary': text(payload.get('summary', ''), 800), 'created_at': timestamp()}
         if item['kind'] == 'map':
-            item['map'] = validate_map(payload.get('map'))
+            item['map'] = prepare_map(payload.get('map'), self.base)
         elif item['kind'] in ('diagram', 'chart'):
             kind = item['kind']
             item[kind] = validate_diagram(payload.get(kind)) if kind == 'diagram' else validate_chart(payload.get(kind))
@@ -123,11 +226,16 @@ class ArtifactStore:
             hosts = json.loads(public_config.read_text(encoding='utf-8-sig')).get('hosts', [])
             if hosts and re.fullmatch(r'[a-z0-9.-]+', hosts[0]):
                 origin = 'https://' + hosts[0]
-        return {key: item[key] for key in ('id', 'kind', 'title', 'summary', 'created_at')} | {
+        receipt = {key: item[key] for key in ('id', 'kind', 'title', 'summary', 'created_at')} | {
             'url': (origin or 'http://127.0.0.1:8765') + link,
             'path': link,
             'markdown': '[%s](%s)' % (item['title'].replace('[', '').replace(']', ''),
                                      (origin or 'http://127.0.0.1:8765') + link)}
+        if item['kind'] == 'map' and item['map'].get('location_note') and item['map'].get('location_device'):
+            from core.location import update_link
+            receipt['location_update'] = update_link(self.base, item['map']['location_device'])
+            receipt['markdown'] += '\n\n' + receipt['location_update']['markdown']
+        return receipt
 
     def content(self, item):
         if item['kind'] in ('diagram', 'chart'):
@@ -140,6 +248,9 @@ class ArtifactStore:
         # Credentials are read at display time, never saved with the map data.
         data = {key: item[key] for key in ('title', 'summary', 'map')}
         data['map'] = validate_map(item['map'])
+        if data['map']['location_note'] and data['map'].get('location_device'):
+            from core.location import update_link
+            data['locationUpdate'] = update_link(self.base, data['map']['location_device'])
         data['key'] = settings.get('js_key', '')
         data['jsCode'] = settings.get('js_code', '')
         serialized = json.dumps(data, ensure_ascii=False).replace('<', '\\u003c').replace('>', '\\u003e').replace('&', '\\u0026')

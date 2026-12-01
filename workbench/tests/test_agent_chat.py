@@ -14,7 +14,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from app import agent_cards, agent_chat, agent_avatars
+from app import agent_cards, agent_chat, agent_avatars, reply_footer
 
 
 def completed(payload, code=0):
@@ -310,6 +310,79 @@ class AgentChatTests(unittest.TestCase):
         self.assertEqual(result['sessions'], [])
 
 
+class AgentQuotaTests(unittest.TestCase):
+    def setUp(self):
+        agent_chat._quota_cache.clear()
+
+    def fake(self, stdout, code=0):
+        calls = []
+
+        def run(argv, **kwargs):
+            calls.append((argv, kwargs))
+            return subprocess.CompletedProcess([], code, stdout, '')
+        return run, calls
+
+    def test_quota_parses_groups_and_caches(self):
+        stdout = json.dumps({'command': {'name': 'usage', 'data': {'groups': [
+            {'name': 'Gemini Models',
+             'description': 'Models within this group: Gemini 4 Hydrogen, Gemini 3.8 Flash',
+             'buckets': [{'id': 'gemini-weekly', 'name': 'Weekly Limit Remaining', 'window': 'weekly',
+                          'remaining_fraction': 0.6729071736335754,
+                          'reset_time': '2026-12-07T07:06:00Z'}]},
+            {'name': 'Claude and GPT models', 'buckets': [
+                {'id': '3p-weekly', 'name': 'Weekly Limit Remaining', 'window': 'weekly',
+                 'remaining_fraction': 1, 'reset_time': '1970-01-01T00:00:00Z'}]}]}}})
+        run, calls = self.fake(stdout)
+        with mock.patch.object(agent_chat, 'agent', return_value={'name': '哈基米', 'history': 'antigravity'}):
+            first = agent_chat.quota('hakimi', run=run)
+            second = agent_chat.quota('hakimi', run=run)
+        self.assertTrue(first['supported'])
+        self.assertEqual(first['groups'][0]['name'], 'Gemini Models')
+        self.assertAlmostEqual(first['groups'][0]['buckets'][0]['remaining'], 0.6729071736335754)
+        self.assertTrue(second['cached'])
+        self.assertEqual(len(calls), 1)
+        self.assertIn('antigravity_cli.sh', calls[0][0][-1])
+        self.assertEqual(calls[0][1]['timeout'], 25)
+
+    def test_quota_text_fallback(self):
+        stdout = 'Gemini Models\tWeekly Limit Remaining\t67%\t2026-12-07T07:06:00Z\n'
+        run, _ = self.fake(stdout)
+        with mock.patch.object(agent_chat, 'agent', return_value={'name': '哈基米', 'history': 'antigravity'}):
+            result = agent_chat.quota('hakimi', run=run)
+        self.assertEqual(result['groups'][0]['buckets'][0]['remaining'], 0.67)
+
+    def test_quota_failure_is_short_cached(self):
+        run, calls = self.fake('', code=1)
+        with mock.patch.object(agent_chat, 'agent', return_value={'name': '哈基米', 'history': 'antigravity'}):
+            first = agent_chat.quota('hakimi', run=run)
+            second = agent_chat.quota('hakimi', run=run)
+        self.assertIn('error', first)
+        self.assertTrue(second['cached'])
+        self.assertEqual(len(calls), 1)
+
+    def test_quota_unsupported_agent(self):
+        with mock.patch.object(agent_chat, 'agent', return_value={'name': '大小姐', 'history': 'claude'}):
+            self.assertFalse(agent_chat.quota('daxiaojie')['supported'])
+
+
+class ReplyFooterTests(unittest.TestCase):
+    def test_lines_per_agent(self):
+        self.assertEqual(reply_footer.lines('daxiaojie', '226s'),
+                         ['DeepSeek V4.1 Flash（国内） · 高 · 226s', '项目 dafeiyu', r'F:\dafeiyu'])
+        self.assertEqual(reply_footer.lines('hakimi', '56s')[0],
+                         'Gemini 4 Hydrogen (Medium) · 中 · 56s')
+        self.assertEqual(reply_footer.lines('nobody'), [])
+
+    def test_antigravity_footer_uses_progress_duration(self):
+        rows = [{'sender': 'user', 'type': 'text', 'text': 'hi'},
+                {'sender': 'bot', 'type': 'card', 'card': {'markdown': '20 条过程记录 · 用时 56s'}},
+                {'sender': 'bot', 'type': 'card', 'card': {'markdown': 'result'}}]
+        agent_chat._attach_antigravity_footer(rows)
+        self.assertEqual(rows[2]['footer'][0], 'Gemini 4 Hydrogen (Medium) · 中 · 56s')
+        self.assertNotIn('footer', rows[0])
+        self.assertNotIn('footer', rows[1])
+
+
 class TextInboxTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -399,6 +472,9 @@ class AgentChatHttpTests(unittest.TestCase):
         patch = mock.patch.object(agent_chat, 'INBOX_CONFIG', Path(self.temporary.name)/'inbox.json')
         patch.start()
         self.addCleanup(patch.stop)
+        hakimi = mock.patch.object(agent_chat, 'HAKIMI_CONFIG', Path(self.temporary.name)/'input-secrets/hakimi/feishu.json')
+        hakimi.start()
+        self.addCleanup(hakimi.stop)
         self.server = Console(('127.0.0.1', 0), Path(self.temporary.name)/'test.sqlite3',
                               remote_password='test-password')
         self.server.public_hosts = {'work.example.com'}
@@ -435,6 +511,15 @@ class AgentChatHttpTests(unittest.TestCase):
                 self.assertEqual(self.request('GET', path)[0], 401)
             fetch.assert_not_called()
             avatar.assert_not_called()
+
+    def test_quota_route_returns_agent_quota(self):
+        headers = self.login()
+        payload = {'supported': True, 'groups': [{'name': 'Gemini Models', 'buckets': [{'remaining': 0.5}]}]}
+        with mock.patch.object(agent_chat, 'quota', return_value=payload) as fetch:
+            status, _, body = self.request('GET', '/api/agents/bailong/quota', headers=headers)
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body), payload)
+        fetch.assert_called_once_with('bailong')
 
     def test_parallel_chat_assets_load_without_refused_connections(self):
         headers = self.login()
@@ -520,6 +605,25 @@ class AgentAvatarTests(unittest.TestCase):
     def setUp(self):
         agent_avatars._cache.clear()
         agent_avatars._retry_at.clear()
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        patcher = mock.patch.object(agent_avatars, 'CACHE_DIR', Path(self.directory.name))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_restart_and_network_failure_keep_the_last_saved_avatar(self):
+        value = (b'\x89PNG\r\n\x1a\nfixture', 'image/png')
+        with mock.patch.object(agent_avatars, '_load', return_value=value):
+            self.assertEqual(agent_avatars.avatar('daxiaojie'), value)
+        agent_avatars._cache.clear()  # The next process has no in-memory avatar.
+        with mock.patch.object(agent_avatars, '_load', side_effect=RuntimeError('offline')):
+            self.assertEqual(agent_avatars.avatar('daxiaojie'), value)
+
+    def test_invalid_saved_avatar_is_not_served(self):
+        (agent_avatars.CACHE_DIR / 'daxiaojie').write_bytes(b'<svg onload="bad()"/>')
+        with mock.patch.object(agent_avatars, '_load', side_effect=RuntimeError('offline')):
+            with self.assertRaisesRegex(RuntimeError, '头像暂不可用'):
+                agent_avatars.avatar('daxiaojie')
 
     def test_cache_and_temporary_failure_keep_last_good_avatar(self):
         value = (b'png-fixture', 'image/png')

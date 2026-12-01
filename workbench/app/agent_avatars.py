@@ -4,14 +4,17 @@ import json
 import os
 from pathlib import Path, PureWindowsPath
 import subprocess
+import tempfile
 import threading
 import time
 import urllib.parse
 import urllib.request
 
-PROJECTS = {'codex-deepseek', 'daxiaojie'}
+PROJECTS = {'codex-deepseek', 'daxiaojie', 'hakimi'}
 MAX_IMAGE = 2 * 1024 * 1024
 TTL = 3600
+CACHE_DIR = Path(__file__).resolve().parents[1] / 'input-cache' / 'agent-avatars'
+CUSTOM_DIR = CACHE_DIR / 'custom'
 _cache = {}
 _retry_at = {}
 _lock = threading.Lock()
@@ -83,13 +86,71 @@ def _load(project):
     return body, image_type(body)
 
 
+def _saved(project):
+    try:
+        with (CACHE_DIR / project).open('rb') as stream:
+            body = stream.read(MAX_IMAGE + 1)
+        if len(body) > MAX_IMAGE:
+            return None
+        return (time.monotonic() - TTL, body, image_type(body))
+    except (OSError, ValueError):
+        return None
+
+
+def _save(project, body):
+    temporary = None
+    try:
+        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=CACHE_DIR, delete=False) as stream:
+            temporary = Path(stream.name)
+            stream.write(body)
+        os.replace(temporary, CACHE_DIR / project)
+    except OSError:
+        pass  # A read-only cache must not make a valid avatar unavailable.
+    finally:
+        if temporary is not None:
+            try:
+                temporary.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
+def custom_avatar(project):
+    if project not in PROJECTS:
+        raise ValueError('Unknown avatar project')
+    try:
+        with (CUSTOM_DIR / project).open('rb') as stream:
+            body = stream.read(MAX_IMAGE + 1)
+        if not body or len(body) > MAX_IMAGE:
+            return None
+        return body, image_type(body)
+    except (OSError, ValueError):
+        return None
+
+
+def avatar_version(project):
+    if project not in PROJECTS:
+        return ''
+    try:
+        return str((CUSTOM_DIR / project).stat().st_mtime_ns)
+    except OSError:
+        return ''
+
+
 def avatar(project):
     if project not in PROJECTS:
         raise ValueError('Unknown avatar project')
+    custom = custom_avatar(project)
+    if custom:
+        return custom
     # One fetch per project/hour, including simultaneous header/nav/message images.
     with _lock:
         now = time.monotonic()
         cached = _cache.get(project)
+        if cached is None:
+            cached = _saved(project)
+            if cached:
+                _cache[project] = cached
         if cached and now - cached[0] < TTL:
             return cached[1:]
         if now < _retry_at.get(project, 0):
@@ -104,6 +165,7 @@ def avatar(project):
                 return cached[1:]
             raise RuntimeError('飞书头像暂不可用') from None
         _cache[project] = (time.monotonic(), body, content_type)
+        _save(project, body)
         _retry_at.pop(project, None)
         return body, content_type
 

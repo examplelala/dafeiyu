@@ -82,6 +82,9 @@ class ChatFlow:
             for item in exhibits:
                 if item['id'] not in text:
                     text += '\n\n' + item['markdown']
+                update = item.get('location_update')
+                if isinstance(update, dict) and update.get('url') and update.get('markdown') and update['url'] not in text:
+                    text += '\n\n' + update['markdown']
             return text
         for _ in range(self.max_steps):
             if time.monotonic() - started > self.deadline_seconds:
@@ -156,7 +159,7 @@ class ChatFlow:
                         errors += 1
                     else:
                         successes += 1
-                    if name in ('amap_search_map', 'create_map_view', 'create_html_view') and not output.get('error'):
+                    if name in ('amap_search_map', 'amap_route_map', 'create_map_view', 'create_html_view') and not output.get('error'):
                         exhibit = output.get('artifact')
                         if isinstance(exhibit, dict) and exhibit.get('id') and exhibit.get('markdown') and exhibit not in exhibits:
                             exhibits.append(exhibit)

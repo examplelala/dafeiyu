@@ -1,0 +1,11 @@
+.location-update-page { width: min(100% - 36px, 480px); margin: 9vh auto 40px; padding: 0; }
+.location-update-brand { display: inline-block; color: var(--accent, #167565); font-weight: 600; text-decoration: none; margin-bottom: 32px; }
+.location-update-page h1 { margin: 0 0 12px; font-size: 27px; letter-spacing: -.5px; }
+.location-update-intro, .location-update-help { font-size: 14px; line-height: 1.8; color: var(--muted, #64706c); }
+.location-update-page .panel { margin: 22px 0 16px; }
+.location-update-page .settings-body { padding: 20px; }
+.location-update-page .location-actions { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-top: 18px; }
+.location-update-page .location-actions a, .location-update-home { color: var(--accent, #167565); }
+.location-update-result { padding: 14px 16px; border-radius: 10px; background: #edf7f1; color: #235f49; font-size: 14px; line-height: 1.8; }
+.location-update-help { font-size: 12px; }
+.location-update-home { display: inline-block; margin-top: 12px; font-size: 13px; }

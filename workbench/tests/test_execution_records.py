@@ -72,6 +72,35 @@ class TestExecutionRecords(unittest.TestCase):
         self.assertEqual(self.records.detail(record['id'])['status'], 'completed')
         self.assertEqual(self.repo.get(task['id'])['attempts'], 1)
 
+    def test_delayed_start_displays_the_original_time_and_actual_delay(self):
+        task=self.work(notify=False)
+        delayed=STAMP+dt.timedelta(hours=3,minutes=11)
+        claimed=self.repo.claim(delayed,task['id'])
+        self.repo.finish(claimed,ExecutionResult(True,{'summary':'fixture'}),'completed',stamp=delayed)
+        record=self.records.detail('work:'+claimed['run_id'])
+        self.assertEqual(record['requested_for'],STAMP.isoformat(timespec='seconds'))
+        self.assertEqual(record['start_delay_seconds'],11460)
+
+    def test_closed_mcd_history_and_skipped_tasks_have_truthful_read_labels(self):
+        task=self.service.create({'title':'牛肉套餐','action':'mcd','notify':False},internal=True)
+        claimed=self.repo.claim(STAMP,task['id'])
+        result={'stores':[{'storeCode':'one','open':False}], 'successful_stores':[],
+                'deals':[],'errors':[],'config':{'radius_m':1500,'threshold':24},'summary':'old misleading summary'}
+        # Seed a historical record as it was stored before the wording correction.
+        with self.store.connect() as db:
+            db.execute("UPDATE work_runs SET result=?,status='completed',finished_at=? WHERE id=?",(json.dumps(result),STAMP.isoformat(),claimed['run_id']))
+            db.execute("UPDATE work_tasks SET status='completed' WHERE id=?",(task['id'],))
+        record=self.records.detail('work:'+claimed['run_id'])
+        self.assertEqual(record['outcome_label'],'门店未营业')
+        self.assertIn('未查询菜单或核价',record['summary'])
+        self.assertEqual(record['result']['summary'],record['summary'])
+        with self.store.connect() as db:
+            self.assertEqual(json.loads(db.execute('SELECT result FROM work_runs WHERE id=?',(claimed['run_id'],)).fetchone()[0])['summary'],'old misleading summary')
+        task=self.work(notify=False);claimed=self.repo.claim(STAMP,task['id'])
+        self.repo.finish(claimed,ExecutionResult(True,{'status':'skipped','summary':'fixture'}),'completed',stamp=STAMP)
+        record=self.records.detail('work:'+claimed['run_id'])
+        self.assertEqual(record['outcome_label'],'已跳过');self.assertEqual(record['status'],'completed')
+
     def test_prepare_failure_does_not_invent_execution(self):
         self.work(max_attempts=1)
         with patch.object(self.service, 'prepare', side_effect=ValueError('bad context')):
@@ -297,7 +326,7 @@ class TestExecutionHTTP(unittest.TestCase):
         status,raw,_=self.request('/api/messages')
         self.assertEqual(status,200);self.assertEqual(len(json.loads(raw)['messages']),1)
         status,raw,_=self.request('/api/runtime/backends')
-        self.assertEqual({b['name'] for b in json.loads(raw)['backends']},{'query','scan','claude-code'})
+        self.assertEqual({b['name'] for b in json.loads(raw)['backends']},{'query','scan','mcd','claude-code'})
         body={'id':key,'accepted':True,'evidence':'已核对通知内容'}
         self.assertEqual(self.request('/api/activity/verify',body,csrf=False)[0],403)
         self.assertEqual(self.request('/api/activity/verify',body)[0],200)

@@ -34,7 +34,8 @@ class AgentEvents:
         self.changed = threading.Condition(threading.RLock())
         self.stopped = threading.Event()
         self.thread = None
-        self.chats = {info['chat_id']: key for key, info in agent_chat.AGENTS.items()}
+        self.chat_refresh_at = 0
+        self.chats = {info['chat_id']: key for key, info in agent_chat.configured_agents().items() if info['chat_id']}
 
     def start(self):
         with self.changed:
@@ -53,6 +54,9 @@ class AgentEvents:
 
     def scan(self):
         with self.changed:
+            if time.monotonic() >= self.chat_refresh_at:
+                self.chats = {info['chat_id']: key for key, info in agent_chat.configured_agents().items() if info['chat_id']}
+                self.chat_refresh_at = time.monotonic() + 3
             dirty = False
             with self.db:
                 for path in sorted(self.directory.glob('*.jsonl')):

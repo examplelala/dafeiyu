@@ -7,7 +7,7 @@ const base=fs.mkdtempSync(path.join(os.tmpdir(),'dafeiyu-artifact-ui-'));
 const server=spawn('python3',[path.join(__dirname,'artifact_ui_server.py'),'--base',base,...(live?['--live']:[])],{stdio:['ignore','pipe','pipe']});
 let stderr='';server.stderr.on('data',s=>stderr+=s);
 const ready=new Promise((resolve,reject)=>{let buffer='';server.stdout.on('data',s=>{buffer+=s;const line=buffer.split('\n')[0];try{resolve(JSON.parse(line));}catch{}});server.on('exit',code=>reject(Error('Fixture exited '+code+' '+stderr.slice(-500))));});
-const mockLoader=`window.AMapLoader={load:async()=>{class Map{constructor(id){window.testMap=this;window.testMapCreateCount=(window.testMapCreateCount||0)+1;this.zoom=13;this.center=[];this.overlays=[];document.getElementById(id).textContent='地图交互测试';}add(items){this.overlays.push(...items);}remove(items){this.overlays=this.overlays.filter(item=>!items.includes(item));}destroy(){throw Object.assign(Error('sandbox resize monitor'),{name:'SecurityError'});}addControl(){}on(){}setFitView(){this.fitted=true;}setCenter(c){this.center=c;}setZoomAndCenter(z,c){this.zoom=z;this.center=c;}getZoom(){return this.zoom;}}class Marker{constructor(o){this.o=o;this.handlers={};}getContent(){return this.o.content;}setzIndex(){}on(n,f){this.handlers[n]=f;}show(){this.visible=true;}hide(){this.visible=false;}}class Polyline{}class Circle{}window.AMap={Map,Marker,Polyline,Circle,Scale:class{},Pixel:class{}};return window.AMap;}};`;
+const mockLoader=`window.AMapLoader={load:async()=>{class Map{constructor(id){window.testMap=this;window.testMapCreateCount=(window.testMapCreateCount||0)+1;this.zoom=13;this.center=[];this.overlays=[];document.getElementById(id).textContent='地图交互测试';}add(items){this.overlays.push(...items);}remove(items){this.overlays=this.overlays.filter(item=>!items.includes(item));}destroy(){throw Object.assign(Error('sandbox resize monitor'),{name:'SecurityError'});}addControl(){}on(){}setFitView(overlays){this.fitted=true;this.fitOverlays=overlays;}setCenter(c){this.center=c;}setZoomAndCenter(z,c){this.zoom=z;this.center=c;}getZoom(){return this.zoom;}}class Marker{constructor(o){this.o=o;this.handlers={};}getContent(){return this.o.content;}setzIndex(){}on(n,f){this.handlers[n]=f;}show(){this.visible=true;}hide(){this.visible=false;}}class Polyline{constructor(o){this.o=o;}}class Circle{}window.AMap={Map,Marker,Polyline,Circle,Scale:class{},Pixel:class{}};return window.AMap;}};`;
 (async()=>{
  const fixture=await ready,origin='http://127.0.0.1:'+fixture.port;
  // Mock a configured map in deterministic mode. No real API key is needed.
@@ -69,10 +69,10 @@ const mockLoader=`window.AMapLoader={load:async()=>{class Map{constructor(id){wi
    assert.equal(await comparison.locator('.route-option').count(),5);
    if(width<620)for(const button of await comparison.locator('.route-option').all()){const box=await button.boundingBox();assert(box.height>=44&&box.width>=44);}
    await comparison.locator('#map-placeholder').waitFor({state:'hidden',timeout:30000});
-   await comparison.locator('.route-option').nth(1).click();
+   await comparison.locator('.route-option').filter({hasText:'公交'}).click();
    assert.equal(await comparison.locator('#route-primary [data-metric=duration] strong').textContent(),'约 34 分钟');
-   await comparison.locator('.route-option').nth(3).click();assert.equal(await comparison.locator('#route-primary [data-metric=duration] strong').textContent(),'约 43 分钟');
-   await comparison.locator('.route-option').nth(1).click();
+   await comparison.locator('.route-option').filter({hasText:'步行'}).click();assert.equal(await comparison.locator('#route-primary [data-metric=duration] strong').textContent(),'约 43 分钟');
+   await comparison.locator('.route-option').filter({hasText:'公交'}).click();
    assert((await comparison.locator('#route-note').textContent()).includes('301路'));
    assert.equal(await comparison.locator('.route-step').count(),3);
    assert((await comparison.locator('.step-stations').textContent()).includes('西校门站 → 地铁红高路站'));
@@ -85,7 +85,7 @@ const mockLoader=`window.AMapLoader={load:async()=>{class Map{constructor(id){wi
    assert(!geometry.overflow);assert(geometry.heading<=18);assert(geometry.mapHeight>=(width>620?300:200));
    if(width>600)assert(geometry.mapShare>=.7,JSON.stringify(geometry));
    await comparison.locator('.route-option').last().click();assert.equal(await comparison.locator('#route-note').textContent(),'参考值');
-   await comparison.locator('.route-option').nth(1).click();
+   await comparison.locator('.route-option').filter({hasText:'公交'}).click();
    await page.waitForTimeout(200);await page.screenshot({path:path.join(output,'comparison-'+width+'.png')});
    await comparison.locator('#places-tab').click();assert.equal(await comparison.locator('.place:visible').count(),3);
    await comparison.locator('#routes-tab').click();assert.equal(await comparison.locator('.route-option:visible').count(),5);
@@ -132,6 +132,98 @@ const mockLoader=`window.AMapLoader={load:async()=>{class Map{constructor(id){wi
     }
     assert(await scene.locator('body').evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     await page.waitForTimeout(200);await page.screenshot({path:path.join(output,'scene-'+kind+'-'+width+'.png')});
+   }
+  }
+  for(const [width,height] of [[1440,980],[390,844]]){
+   await page.setViewportSize({width,height});
+   for(const [name,receipt] of Object.entries(fixture.positions)){
+    await page.goto(origin+receipt.path);const frame=page.locator('iframe').contentFrame();
+    await frame.locator('#map-placeholder').waitFor({state:'hidden',timeout:30000});
+    assert.equal(await frame.locator('body').getAttribute('data-intent'),'position');
+    assert.equal(await frame.locator('.route-option').count(),0);
+    assert(await frame.locator('#routes-tab').isHidden());
+    if(name==='unavailable'){
+     assert(await frame.locator('#reference-card').isHidden());
+     assert((await frame.locator('#location-note').textContent()).includes('定位'));
+     const update=frame.locator('#location-note .location-update-link');assert(await update.isVisible());
+     assert((await update.getAttribute('href')).endsWith('/location-update?device=phone'));
+     assert.equal(await update.getAttribute('target'),'_blank');
+     assert.equal(await frame.locator('.distance-card').count(),0);
+    }else{
+     assert(await frame.locator('#reference-card').isVisible());
+     const label=await frame.locator('#reference-name').textContent();
+     assert(label.includes(name==='pair'?'参照点 A':'模拟定位'));
+     if(name==='multiple'){
+      assert.equal(await frame.locator('.place').count(),3);
+      await frame.locator('.place').nth(1).click();
+     }
+     assert((await frame.locator('.distance-card').textContent()).includes('直线距离'));
+     assert((await frame.locator('.distance-value').textContent()).includes('约'));
+     if(name!=='pair')assert((await frame.locator('#reference-meta').textContent()).includes('定位精度约 30 米'));
+     if(!live){
+      const fits=await frame.locator('body').evaluate(()=>({
+       reference:window.testMap.fitOverlays.filter(o=>o instanceof AMap.Marker&&o.getContent().classList.contains('reference-marker')).length,
+       roads:window.testMap.overlays.filter(o=>o instanceof AMap.Polyline).length,
+       targets:window.testMap.fitOverlays.filter(o=>o instanceof AMap.Marker&&o.getContent().classList.contains('target-marker')).length}));
+      assert.equal(fits.reference,1);assert.equal(fits.roads,0);assert.equal(fits.targets,name==='multiple'?3:1);
+     }
+    }
+    assert(await frame.locator('body').evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    await page.screenshot({path:path.join(output,'position-'+name+'-'+width+'.png'),fullPage:true});
+   }
+  }
+  for(const [width,height] of [[1440,980],[390,844]]){
+   await page.setViewportSize({width,height});
+   for(const [kind,receipt] of Object.entries(fixture.driving_reference)){
+    await page.goto(origin+receipt.path);const frame=page.locator('iframe').contentFrame();
+    await frame.locator('#map-placeholder').waitFor({state:'hidden',timeout:30000});
+    assert((await frame.locator('#route-endpoints').textContent()).startsWith('模拟起点 → '));
+    assert.equal(await frame.locator('#route-primary [data-metric=duration] strong').textContent(),'模拟用时');
+    if(kind==='unavailable')assert((await frame.locator('#route-note').textContent()).includes('未取得路线轨迹'));
+    if(!live){
+     const result=await frame.locator('body').evaluate(()=>({
+      markers:window.testMap.fitOverlays.filter(o=>o instanceof AMap.Marker).map(o=>o.getContent().textContent).sort(),
+      roads:window.testMap.overlays.filter(o=>o instanceof AMap.Polyline).length}));
+     assert.deepEqual(result.markers,['终点','起点'].sort());
+     assert.equal(result.roads,kind==='complete'?2:0);
+    }
+    assert(await frame.locator('body').evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+   }
+  }
+  for(const [width,height] of [[1440,980],[390,844]]){
+   await page.setViewportSize({width,height});
+   for(const [kind,receipt] of Object.entries(fixture.route_comparisons)){
+    await page.goto(origin+receipt.path);const frame=page.locator('iframe').contentFrame();
+    await frame.locator('#map-placeholder').waitFor({state:'hidden',timeout:30000});
+    const modes=await frame.locator('.route-option').evaluateAll(nodes=>nodes.map(n=>n.dataset.mode));
+    const svgSize=await frame.locator('#map').evaluate(map=>{
+     const probe=document.createElementNS('http://www.w3.org/2000/svg','svg');probe.setAttribute('width','200');probe.setAttribute('height','120');map.append(probe);
+     const box=probe.getBoundingClientRect();probe.remove();return {width:box.width,height:box.height};
+    });
+    assert.deepEqual(svgSize,{width:200,height:120},'icon styles must not shrink Amap vector surfaces');
+    assert.deepEqual(modes,kind==='bus_missing'?['driving','walking']:kind==='fastest'?['driving','transit','walking']:['transit','driving','walking']);
+    assert.equal(await frame.locator('.route-option[aria-pressed=true]').getAttribute('data-mode'),modes[0]);
+    if(live){
+     await page.waitForTimeout(700);
+     assert(await frame.locator('#map').evaluate(map=>[...map.querySelectorAll('svg')].some(svg=>svg.querySelector('path')&&svg.getBoundingClientRect().width>100&&svg.getBoundingClientRect().height>100)),'real Amap route SVG must occupy the map surface');
+    }
+    if(kind==='bus_missing')assert((await frame.locator('#route-notice').textContent()).includes('公交暂未查询成功'));
+    if(kind==='partial'){
+     assert((await frame.locator('#route-geometry').textContent()).includes('缺失路段不连线'));
+     if(!live){const roads=await frame.locator('body').evaluate(()=>window.testMap.overlays.filter(o=>o instanceof AMap.Polyline).map(o=>o.o.path));assert.equal(roads.length,4);assert(roads.every(path=>Math.abs(path[0][0]-path[path.length-1][0])<.1),'partial legs must never bridge the missing railway');}
+    }
+    for(const expected of modes){
+     await frame.locator('.route-option[data-mode='+expected+']').click();
+     assert.equal(await frame.locator('.route-option[aria-pressed=true]').getAttribute('data-mode'),expected);
+     const link=new URL(await frame.locator('#amap-open').getAttribute('href'));
+     assert.equal(link.searchParams.get('mode'),{driving:'car',transit:'bus',walking:'walk'}[expected]);
+    }
+    assert(await frame.locator('body').evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    await frame.locator('.route-option').first().click();
+    await page.waitForTimeout(live?700:50);
+    await page.screenshot({path:path.join(output,'ranked-'+kind+'-'+width+'.png'),fullPage:true});
+    await page.reload();await page.locator('iframe').contentFrame().locator('.route-option').first().waitFor();
+    assert.equal(await page.locator('iframe').contentFrame().locator('.route-option[aria-pressed=true]').getAttribute('data-mode'),modes[0]);
    }
   }
   await page.goto(origin+'/artifacts/'+fixture.html.id);const html=page.locator('iframe').contentFrame();

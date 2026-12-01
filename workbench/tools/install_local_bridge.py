@@ -67,7 +67,8 @@ def install():
     token=secrets.token_urlsafe(40)
     before,sep,after=old.partition('[[projects]]')
     if not sep:raise RuntimeError('Unexpected configuration format')
-    new=before+'\n[bridge]\nenabled = true\nport = 9810\ntoken = '+json.dumps(token)+'\n\n'+sep+after+'\n\n'+'\n'.join(dump(project,('projects',),'[[projects]]'))+'\n'
+    # Keep the default clear of Windows' observed 9781-9880 TCP exclusion range.
+    new=before+'\n[bridge]\nenabled = true\nport = 19810\ntoken = '+json.dumps(token)+'\n\n'+sep+after+'\n\n'+'\n'.join(dump(project,('projects',),'[[projects]]'))+'\n'
     parsed=tomllib.loads(new)
     if parsed['projects'][:-1]!=config['projects']:raise RuntimeError('Existing project settings changed')
     backup=Path.home()/'.cc-connect/backups'/('local-windows-'+dt.datetime.now().strftime('%Y%m%d-%H%M%S'))
@@ -98,7 +99,7 @@ def install():
         subprocess.run(['systemctl','--user','restart','cc-connect'],check=False)
         raise
     secret=ROOT/'workbench/input-secrets/local-windows/bridge.json';secret.parent.mkdir(parents=True,exist_ok=True)
-    secret.write_text(json.dumps({'enabled':True,'url':'http://127.0.0.1:9810','token':token,'project':'daxiaojie-web'}));secret.chmod(0o600)
+    secret.write_text(json.dumps({'enabled':True,'url':'http://127.0.0.1:19810','token':token,'project':'daxiaojie-web'}));secret.chmod(0o600)
     print(json.dumps({'installed':True,'previous_pid':pid,'bridge_loopback_only':True,'existing_projects_preserved':True,'backup':str(backup)},ensure_ascii=False))
 if __name__=='__main__':
     if sys.argv[1:]!=['install']:raise SystemExit('Usage: install_local_bridge.py install')

@@ -52,6 +52,15 @@ class TaskService:
         params = dict(task["params"]) | {"config": config}
         if parse_time(task["expires_at"]) < self.clock():
             return params, ExecutionResult(False, {"status": "expired", "summary": "已错过允许的补跑时间，本次没有执行查询。"}, error="任务已过补跑截止时间")
+        if task['action'] == 'mcd' and params.get('mcd', {}).get('location_mode') == 'mobile':
+            from core.location import LocationRepository
+            location = LocationRepository(self.store, self.clock).status()
+            if not location['usable']:
+                return params, ExecutionResult(True, {'status': 'skipped', 'hit': False,
+                    'summary': location['reason'], 'location': location})
+            fix = location['fix']
+            params['mcd'] = params['mcd'] | {k: fix[k] for k in ('latitude', 'longitude')}
+            params['_location'] = {k: fix[k] for k in ('observed_at', 'accuracy_m', 'source')}
         if task["action"] == "scan":
             apply = params.get("apply", True)
             params["feedback_sync"] = {"synced": [], "errors": []}

@@ -1,4 +1,4 @@
-"""Read-only Amap MCP calls. Keep full geometry out of the model text budget."""
+"""Shared Amap queries, including one Web fallback for missing driving geometry."""
 from __future__ import annotations
 
 import json
@@ -18,6 +18,21 @@ READ_TOOLS = frozenset({
 
 
 def query(name, arguments, base=BASE, timeout=25):
+    if not isinstance(arguments, dict):
+        raise ValueError('高德查询参数必须为对象')
+    if name == 'maps_direction_driving':
+        from .driving import complete
+        return complete(_query_mcp, arguments, base, timeout)
+    if name == 'maps_direction_walking':
+        from .driving import complete
+        return complete(_query_mcp, arguments, base, timeout, kind='walking')
+    if name == 'maps_direction_transit_integrated':
+        from .transit import complete
+        return complete(_query_mcp, arguments, base, timeout)
+    return _query_mcp(name, arguments, base, timeout)
+
+
+def _query_mcp(name, arguments, base=BASE, timeout=25):
     if name not in READ_TOOLS:
         raise ValueError('只支持高德只读查询工具')
     remaining = remaining_tool_seconds()
@@ -126,7 +141,14 @@ def search_map(arguments, base=BASE):
     if not points:
         raise ValueError('本次未取得可展示的地点坐标，请换一个更具体的关键词或城市')
     map_data = {'scene': scene, 'city': city or points[0].get('city', ''), 'source': '高德地图 MCP',
-                'queried_at': search['queried_at'], 'points': points}
+                'intent': 'position', 'queried_at': search['queried_at'], 'points': points}
+    if arguments.get('user_location'):
+        map_data['user_location'] = arguments['user_location']
+    if arguments.get('reference') is not None:
+        map_data['reference'] = arguments['reference']
+    elif arguments.get('reference_location'):
+        map_data['reference'] = {'name': arguments.get('reference_name') or '参照位置',
+                                 'location': coordinate(arguments['reference_location']), 'kind': 'place'}
     if arguments.get('location'):
         origin = coordinate(arguments['location'])
         map_data['center'] = {'name': arguments.get('center_name') or '搜索中心', 'location': origin}

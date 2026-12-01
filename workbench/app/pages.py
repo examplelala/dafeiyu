@@ -11,8 +11,16 @@ def local_window_destination(window_id):
     return '/'
 
 
-def login_page(error='',window_id=''):
+def login_destination(window_id='', location=''):
+    if location in ('phone', 'computer', 'auto'):
+        return '/location-update' + ('?device=' + location if location != 'auto' else '')
+    return local_window_destination(window_id)
+
+
+def login_page(error='',window_id='',location=''):
     body=LOGIN_PAGE.replace('{{ERROR}}',error)
+    if location in ('phone', 'computer', 'auto'):
+        body=body.replace('<div class="brand-icon">','<input type="hidden" name="location" value="'+location+'"><div class="brand-icon">',1)
     if local_window_destination(window_id)!='/':
         body=body.replace('<div class="brand-icon">','<input type="hidden" name="window" value="'+window_id+'"><div class="brand-icon">',1)
     return body

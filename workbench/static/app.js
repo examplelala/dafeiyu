@@ -1,13 +1,13 @@
 'use strict';
 const $ = selector => document.querySelector(selector);
 const token = $('meta[name=reminder-token]').content;
-let state = null, currentView = 'overview', dirty = false, saving = false, tunnelBusy = false;
+let state = null, currentView = 'overview', dirty = false, saving = false, settingsRevision = 0, tunnelBusy = false;
 let taskFilter = (()=>{try{const v=localStorage.getItem('dafeiyu.task-filter');return ['all','active','finished'].includes(v)?v:'active';}catch{return 'active';}})(), workTab = 'tasks', workScope = 'all', toastTimer, lastConnectionError = '', taskRequestKey = null;
 const cache = new WeakMap();
-const names = {'local-windows':'本地窗口',files:'文件',codex:'Codex 聊天记录',claude:'Claude 聊天记录',fish:'小鱼',bailong:'白龙',daxiaojie:'大小姐',inbox:'文本箱',overview:'总览',work:'定时任务',auto:'AI 任务',activity:'执行记录',runs:'检查记录',items:'事项',timeline:'时间线',inspection:'检查待办',settings:'设置'};
-const descriptions = {'local-windows':'独立窗口，可同时推进多个任务。',files:'浏览本地磁盘并下载原文件。',codex:'查看官方 Codex、白龙与小鱼的历史对话。',claude:'查看 Windows、WSL 与大小姐的历史对话。',activity:'回看实际执行过程、结果、产物与通知状态。',runs:'回看检查待办的历史结果、读取情况与异常。',fish:'桌面和工作台里的同一个伙伴。',bailong:'在网页上和白龙（Codex）对话，与飞书同源。',daxiaojie:'在网页上和大小姐对话，与飞书同源。',inbox:'手机飞书发文字，电脑查看和复制。',overview:'',work:'安排查询与通知，到点执行，随时查看结果。',auto:'给出目标，选择轮数，让下一步接着发生。',items:'跟进每一件事，完成后停止后续提醒。',timeline:'事项、提醒与系统任务在时间上的统一视图。',inspection:'定时读取邮件、飞书与对话，整理事项并安排提醒。',settings:'模型、预算与提醒规则；检查待办的设置在它自己的任务里。'};
+const names = {'local-windows':'本地窗口',files:'文件',codex:'Codex 聊天记录',claude:'Claude 聊天记录',fish:'小鱼',bailong:'白龙',hakimi:'哈基米',daxiaojie:'大小姐',inbox:'文本箱',overview:'总览',work:'定时任务',auto:'AI 任务',activity:'执行记录',runs:'检查记录',items:'事项',timeline:'时间线',inspection:'检查待办',settings:'设置'};
+const descriptions = {'local-windows':'独立窗口，可同时推进多个任务。',files:'浏览本地磁盘并下载原文件。',codex:'查看官方 Codex、白龙与小鱼的历史对话。',claude:'查看 Windows、WSL 与大小姐的历史对话。',activity:'回看实际执行过程、结果、产物与通知状态。',runs:'回看检查待办的历史结果、读取情况与异常。',fish:'桌面和工作台里的同一个伙伴。',bailong:'在网页上和白龙（Codex）对话，与飞书同源。',hakimi:'Antigravity · 飞书同步与独立窗口。',daxiaojie:'在网页上和大小姐对话，与飞书同源。',inbox:'手机飞书发文字，电脑查看和复制。',overview:'',work:'安排查询与通知，到点执行，随时查看结果。',auto:'给出目标，选择轮数，让下一步接着发生。',items:'跟进每一件事，完成后停止后续提醒。',timeline:'事项、提醒与系统任务在时间上的统一视图。',inspection:'定时读取邮件、飞书与对话，整理事项并安排提醒。',settings:'模型、预算与提醒规则；检查待办的设置在它自己的任务里。'};
 const statusNames = {open:'待处理',pending:'等待到期',ready:'已就绪',retry:'等待重试',unknown:'待核对',sending:'发送中',sent:'已发送',expired:'已过期',completed:'已完成',dismissed:'已取消',cancelled:'已取消',deferred:'已暂缓',suppressed:'已停止',scheduled:'已安排',legacy:'已安排',failed:'失败',uncertain:'待核对',creating:'待核对',running:'执行中',partial:'部分失败',interrupted:'已中断',paused:'已暂停',interrupted_send:'待核对'};
-const actionNames = {query:'信息查询',notify:'发送通知',scan:'例行检查'};
+const actionNames = {query:'信息查询',notify:'发送通知',scan:'例行检查',mcd:'麦当劳优惠',location:'城市定位（已移除）'};
 const sourceNames = {tracker:'招聘记录',tasks:'飞书任务',calendar:'飞书日历',mail_primary:'主邮箱',mail_secondary:'备用邮箱',codex:'Codex 对话',claude:'Claude 对话'};
 const originNames = {scan:'来自规划',web:'手动创建',schedule:'定时计划',capability:'能力创建'};
 const paths = {home:'M3 10 12 3l9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1Z',play:'m8 5 11 7-11 7Z',check:'M8 6h12M8 12h12M8 18h12M3 6h.01M3 12h.01M3 18h.01',bell:'M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4',history:'M3 10a9 9 0 1 1 2 8M3 4v6h6M12 7v5l3 2',settings:'M4 7h16M4 17h16M8 4v6M16 14v6',globe:'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM3 12h18M12 3c-5 5-5 13 0 18 5-5 5-13 0-18',chevron:'m7 10 5 5 5-5',arrow:'M5 12h14m-5-5 5 5-5 5',external:'M14 3h7v7m0-7L10 14M10 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-5',refresh:'M20 8a8 8 0 0 0-14-3L3 8m0-5v5h5M4 16a8 8 0 0 0 14 3l3-3m0 5v-5h-5',plus:'M12 5v14M5 12h14',close:'m6 6 12 12M6 18 18 6',menu:'M4 6h16M4 12h16M4 18h16',clock:'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM12 7v5l3 2',search:'M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0Zm-2 5 6 6'};
@@ -273,13 +273,22 @@ function render(){
   }
   $('#database-path').textContent=state.database;
 }
+async function pageState(view){
+  try{return await api('/api/state?view='+encodeURIComponent(view));}
+  catch(error){
+    // Older workbench processes predate hakimi in page_state's VIEWS; chat views
+    // share the same empty payload, so use a known chat view until the next restart.
+    if(view!=='hakimi'||error.message!=='页面不存在')throw error;
+    return api('/api/state?view=daxiaojie');
+  }
+}
 let refreshPromise=null;
 async function refresh(manual=false){
   if(refreshPromise)return refreshPromise;
   const button=$('#refresh');
   const requestedView=currentView;
   if(manual===true){button.disabled=true;button.setAttribute('aria-busy','true');button.classList.add('is-loading');}
-  refreshPromise=(async()=>{try{const result=await api('/api/state?view='+encodeURIComponent(requestedView));if(requestedView!==currentView)return;state=result;if(currentView==='work'&&workTab==='executions'&&workScope!=='all'){const scoped=await api('/api/definitions/'+encodeURIComponent(workScope));scopedExecutions={id:workScope,rows:scoped.executions,total:scoped.total};}render();$('#connection').textContent='已连接';$('#connection').className='connection';lastConnectionError='';}catch(error){$('#connection').textContent='连接中断';$('#connection').className='connection offline';if(lastConnectionError!==error.message){notice(error.message,true);lastConnectionError=error.message;}}})();
+  refreshPromise=(async()=>{try{const result=await pageState(requestedView);if(requestedView!==currentView)return;state=result;if(currentView==='work'&&workTab==='executions'&&workScope!=='all'){const scoped=await api('/api/definitions/'+encodeURIComponent(workScope));scopedExecutions={id:workScope,rows:scoped.executions,total:scoped.total};}render();$('#connection').textContent='已连接';$('#connection').className='connection';lastConnectionError='';}catch(error){$('#connection').textContent='连接中断';$('#connection').className='connection offline';if(lastConnectionError!==error.message){notice(error.message,true);lastConnectionError=error.message;}}})();
   try{return await refreshPromise;}finally{refreshPromise=null;button.disabled=false;button.removeAttribute('aria-busy');button.classList.remove('is-loading');if(requestedView!==currentView)queueMicrotask(()=>refresh());}
 }
 function openDetail(title,markup){$('#detail-title').textContent=title;$('#detail-content').innerHTML=markup;if(!$('#detail-dialog').open)$('#detail-dialog').showModal();else $('#detail-content').scrollTop=0;}
@@ -310,10 +319,29 @@ $('#task-form').addEventListener('change',taskFields);
 $('#task-form').addEventListener('submit',async event=>{event.preventDefault();const f=event.target.elements,body={title:f.title.value.trim(),action:f.action.value,notify:f.notify.checked,request_key:taskRequestKey||(taskRequestKey=crypto.randomUUID())};if(f.when.value==='later')body.execute_at=f.execute_at.value+(f.execute_at.value.length===16?':00':'')+'+08:00';if(body.action==='query'){body.question=f.question.value.trim();body.sources=f.sources.value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);}else body.text=f.text.value;$('#create-task').disabled=true;try{const result=await api('/api/tasks/create',body);$('#task-dialog').close();event.target.reset();taskRequestKey=null;taskFields();if(taskFilter==='finished')taskFilter='active';workTab='tasks';$('#task-search').value='';updateTaskControls();show('work');await refresh();notice(result.task.status==='ready'?'任务已排队，正在准备执行。':'任务已创建，将在指定时间开始。');}catch(error){notice(error.message,true);}finally{$('#create-task').disabled=false;}});
 function updateTaskControls(){document.querySelectorAll('[data-task-filter]').forEach(n=>{const active=n.dataset.taskFilter===taskFilter;n.classList.toggle('active',active);n.setAttribute('aria-pressed',String(active));});document.querySelectorAll('[data-work-tab]').forEach(n=>{const active=n.dataset.workTab===workTab;n.classList.toggle('selected',active);n.setAttribute('aria-pressed',String(active));});}
 updateTaskControls();
-$('#settings-form').addEventListener('input',()=>{dirty=true;$('#settings-save-state').textContent='有未保存的修改';});
+$('#settings-form').addEventListener('input',()=>{settingsRevision++;dirty=true;$('#settings-save-state').textContent='有未保存的修改';});
 $('#settings-form').addEventListener('change',updateModelPreview);
 $('#settings-form').addEventListener('invalid',event=>{const parent=event.target.closest('details');if(parent)parent.open=true;},true);
-$('#settings-form').addEventListener('submit',async event=>{event.preventDefault();if(saving)return;const values={};for(const field of event.target.elements){if(!field.name)continue;values[field.name]=field.type==='checkbox'?field.checked:field.type==='number'?Number(field.value):field.value.trim();}values.fallback_models=[$('#fallback-model-1').value,$('#fallback-model-2').value].filter(Boolean);saving=true;$('#save-settings').disabled=true;try{await api('/api/settings',values);dirty=false;$('#settings-save-state').textContent='设置已同步';notice('设置已保存，下一次模型调用生效。');await refresh();}catch(error){notice(error.message,true);}finally{saving=false;$('#save-settings').disabled=false;}});
+$('#settings-form').addEventListener('submit',async event=>{
+  event.preventDefault();
+  if(saving)return;
+  const values={};
+  for(const field of event.target.elements){
+    if(!field.name)continue;
+    values[field.name]=field.type==='checkbox'?field.checked:field.type==='number'?Number(field.value):field.value.trim();
+  }
+  values.fallback_models=[$('#fallback-model-1').value,$('#fallback-model-2').value].filter(Boolean);
+  const submittedRevision=settingsRevision,button=$('#save-settings');
+  saving=true;button.disabled=true;button.setAttribute('aria-busy','true');button.textContent='保存中…';
+  try{
+    await api('/api/settings',values);
+    dirty=settingsRevision!==submittedRevision;
+    $('#settings-save-state').textContent=dirty?'已保存提交内容，另有未保存修改':'设置已同步';
+    notice(dirty?'已保存提交内容，继续编辑的修改尚未保存。':'设置已保存，下一次模型调用生效。');
+    await refresh();
+  }catch(error){notice(error.message,true);}
+  finally{saving=false;button.disabled=false;button.setAttribute('aria-busy','false');button.textContent='保存设置';}
+});
 function randomAccessPassword(){const alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_',bytes=new Uint8Array(22);crypto.getRandomValues(bytes);return Array.from(bytes,byte=>alphabet[byte&63]).join('');}
 $('#access-password-random').addEventListener('click',()=>{const input=$('#access-password-input');input.value=randomAccessPassword();input.focus();input.select();$('#access-password-state').textContent='已生成，保存前请先复制或记下。';});
 $('#access-password-save').addEventListener('click',async()=>{const input=$('#access-password-input'),stateNode=$('#access-password-state'),value=input.value.trim();if(value.length<12){stateNode.textContent='新口令至少需要 12 个字符。';input.focus();return;}const button=$('#access-password-save');button.disabled=true;try{await api('/api/access/password',{password:value});stateNode.textContent='已更新：其他设备需重新登录，请把新口令存入密码管理器。';notice('访问口令已更新。');}catch(error){stateNode.textContent=error.message;}finally{button.disabled=false;}});
@@ -419,7 +447,10 @@ function routeView(url=new URL(location.href)){
 let locationRevision=0;
 async function openLocation(value,navigate=false){
   const url=value instanceof URL?value:new URL(value,location.origin);if(url.origin!==location.origin)return;
-  const revision=++locationRevision,view=routeView(url),params=url.searchParams;
+  const revision=++locationRevision,params=url.searchParams;let view=routeView(url);
+  if(params.get('view')==='local-windows'&&/^[a-f0-9]{32}$/.test(params.get('window')||'')){
+    try{const owner=await api('/api/local-windows/'+params.get('window')+'/owner');if(['daxiaojie','hakimi'].includes(owner.agent_id))view=owner.agent_id;}catch{}
+  }
   const execution=params.get('execution')||(params.get('fish')==='execution'&&params.get('id')?'work:'+params.get('id'):null);
   const autoTask=view==='auto'?params.get('task'):null;
   if($('#detail-dialog').open){await new Promise(resolve=>{$('#detail-dialog').addEventListener('close',resolve,{once:true});$('#detail-dialog').close();});}

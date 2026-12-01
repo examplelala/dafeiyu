@@ -17,11 +17,11 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright-core');
   await Promise.all([page.waitForURL(origin+'/?view=local-windows&window='+identity),page.locator('form button').click()]);
   await page.locator('#local-windows .lw-pane[data-window-id="'+identity+'"]').waitFor();
   await page.locator('#local-windows .agent-card').first().waitFor();
-  assert.equal(await page.locator('[data-local-windows-nav]').count(),0);
+  assert.equal(await page.locator('[data-local-windows-nav]').count(),0);assert.equal(await page.getByRole('button',{name:'历史窗口',exact:true}).count(),0);
   assert.equal(new URL(page.url()).searchParams.get('view'),'daxiaojie');
   assert(await page.locator('#local-windows').evaluate(n=>!!n.closest('#daxiaojie')));
   assert.equal(await page.locator('.lw-main-tab .lw-tab-close').count(),0);assert(await page.locator('[data-agent-nav][data-view=bailong]').isHidden());
-  async function windowControls(){if(!await page.locator('.dax-window-tabbar').isVisible())await page.getByRole('button',{name:'窗口设置',exact:true}).click();}
+  async function windowControls(){if(!await page.locator('.dax-window-tabbar').isVisible())await page.getByRole('button',{name:'会话列表',exact:true}).click();}
   const checks=await page.evaluate(async()=>Promise.all([
    '/api/agents/daxiaojie/state','/api/agents/daxiaojie/messages','/api/agents/inbox/state',
    '/api/history/codex/sessions?limit=1','/api/history/claude/sessions?limit=1'
@@ -31,7 +31,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright-core');
   for(const width of [1920,1440,390]){
    await page.setViewportSize({width,height:1000});
    await page.waitForFunction(()=>{const n=document.querySelector('#local-windows .lw-composer');return n&&n.getBoundingClientRect().bottom<=innerHeight;});
-   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));assert.equal(await page.locator('.lw-split,.lw-second').count(),0);assert.equal(await page.locator('#local-windows .lw-pane').count(),1);assert(await page.locator('.dax-window-inspector').isHidden());
+   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));assert.equal(await page.locator('.lw-split,.lw-second').count(),0);assert.equal(await page.locator('#local-windows .lw-pane').count(),1);assert.equal(await page.locator('.dax-window-inspector').count(),0);
    await page.screenshot({path:path.join(output,'local-windows-'+width+'.png'),fullPage:true});
    await page.locator('#chat-focus-toggle').click();
    await page.waitForFunction(()=>document.documentElement.classList.contains('chat-focus'));
@@ -41,7 +41,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright-core');
    assert(await page.evaluate(()=>document.documentElement.classList.contains('chat-focus')));
    await windowControls();await page.locator('.lw-tab[data-tab-id="'+identity+'"] [role=tab]').click();
    assert(await page.locator('#local-windows .lw-pane').isVisible());
-   await page.screenshot({path:path.join(output,'local-windows-fullscreen-'+width+'.png'),fullPage:true});await page.getByRole('button',{name:'窗口设置',exact:true}).click();await page.locator('.dax-window-inspector').waitFor();assert.equal(await page.locator('.dax-window-inspector .lw-pane-head').count(),1);await page.getByRole('button',{name:'关闭窗口设置',exact:true}).click();
+   await page.screenshot({path:path.join(output,'local-windows-fullscreen-'+width+'.png'),fullPage:true});assert(await page.getByRole('switch',{name:'结果推送',exact:true}).isVisible());assert(await page.getByRole('button',{name:'归档窗口',exact:true}).isVisible());assert.equal(await page.locator('.dax-window-inspector,.lw-pane-head').count(),0);
    await page.locator('#chat-focus-toggle').click();
    await page.waitForFunction(()=>!document.documentElement.classList.contains('chat-focus'));
   }

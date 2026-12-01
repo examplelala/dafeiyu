@@ -1,4 +1,5 @@
 """Durability, coordinate validation, API isolation and real chat tool receipts."""
+import datetime as dt
 import json
 from pathlib import Path
 import subprocess
@@ -122,6 +123,7 @@ class ExhibitTests(unittest.TestCase):
 
     def test_transport_comparison_preserves_details_without_geometry(self):
         data = payload()
+        data['map']['intent'] = 'travel'
         data['map']['routes'] = [
             {'name': '驾车', 'mode': 'driving', 'distance': '3.3 km', 'duration': '约 9–10 分钟', 'note': '不含实时拥堵'},
             {'name': '公交', 'mode': 'transit', 'distance': '3.36 km', 'duration': '约 34 分钟',
@@ -140,6 +142,119 @@ class ExhibitTests(unittest.TestCase):
         self.assertEqual(routes[1]['steps'][1]['from'], '西校门站')
         self.assertEqual(routes[1]['walking_distance'], '1.378 km')
         self.assertEqual(routes[2]['mode'], 'straight')
+
+    def test_new_position_map_removes_transport_even_when_route_scene_is_supplied(self):
+        data = payload()
+        data['map'].update(scene='route', routes=[{'name': '公交', 'duration': '测试用时'}])
+        data['map']['points'][0].update(travel_time='测试用时', distance='测试路线距离', distance_m=123)
+        with tempfile.TemporaryDirectory() as folder:
+            store = ArtifactStore(folder)
+            normalized = store.read(store.create(data)['id'])['map']
+        self.assertEqual(normalized['intent'], 'position')
+        self.assertEqual(normalized['scene'], 'place')
+        self.assertEqual(normalized['routes'], [])
+        self.assertEqual(normalized['points'][0]['travel_time'], '')
+        self.assertEqual(normalized['points'][0]['distance'], '')
+        self.assertNotIn('distance_m', normalized['points'][0])
+
+    def test_reference_computes_distance_and_direction_without_transport_queries(self):
+        data = {'intent': 'position', 'scene': 'place',
+                'reference': {'name': '测试参照点', 'kind': 'place', 'location': [120, 30]},
+                'points': [{'name': '北边', 'location': [120, 30.01]},
+                           {'name': '东边', 'location': [120.01, 30]},
+                           {'name': '同一位置', 'location': [120, 30]}]}
+        normalized = validate_map(data)
+        self.assertEqual(normalized['scene'], 'place')
+        self.assertEqual(normalized['points'][0]['direction'], '北')
+        self.assertAlmostEqual(normalized['points'][0]['distance_m'], 1112, delta=2)
+        self.assertEqual(normalized['points'][1]['direction'], '东')
+        self.assertEqual(normalized['points'][2]['distance_m'], 0)
+        self.assertEqual(normalized['points'][2]['direction'], '')
+        self.assertEqual(normalized['points'][0]['distance_kind'], 'straight')
+        self.assertEqual(normalized['points'][0]['distance_reference'], '测试参照点')
+        self.assertEqual(validate_map(normalized), normalized)
+        for reference in ({'location': [181, 30]}, {'location': [120, 30], 'accuracy_m': float('nan')},
+                          {'location': [120, 30], 'observed_at': '2026-11-27T12:00:00'}):
+            with self.subTest(reference=reference), self.assertRaises(ValueError):
+                validate_map({**data, 'reference': reference})
+
+    def test_distance_reference_does_not_turn_target_search_into_nearby_search(self):
+        response = {'queried_at': '2026-11-27T10:00:00Z',
+                    'data': {'pois': [{'id': 'a', 'name': '测试目标', 'location': '121,31'}]}}
+        reference = {'name': '测试参照点', 'location': [120, 30]}
+        with patch('app.amap.query', return_value=response) as query:
+            item = amap.search_map({'keywords': '测试目标', 'city': '上海', 'reference': reference})
+        query.assert_called_once_with('maps_text_search', {'keywords': '测试目标', 'city': '上海'}, amap.BASE)
+        self.assertEqual(item['map']['reference'], reference)
+        self.assertNotIn('center', item['map'])
+        self.assertNotIn('radius_m', item['map'])
+        self.assertEqual(validate_map(item['map'])['points'][0]['distance_kind'], 'straight')
+
+    def test_device_reference_is_read_once_and_phone_never_falls_back_to_computer(self):
+        from store import Store
+        from core.location import LocationRepository
+        with tempfile.TemporaryDirectory() as folder:
+            db = Store(Path(folder) / 'reminder.sqlite3')
+            stamp = dt.datetime.now(dt.timezone.utc)
+            locations = {}
+            for kind, longitude in [('phone', 120), ('computer', 121)]:
+                repo = LocationRepository(db, lambda: stamp, kind=kind)
+                repo.enable('a' * 32)
+                repo.report({'device_id': 'a' * 32, 'longitude': longitude, 'latitude': 30,
+                    'accuracy_m': 30, 'observed_at': stamp.isoformat(), 'coordinate_system': 'GCJ-02', 'source': 'amap-' + kind})
+                locations[kind] = repo
+            store = ArtifactStore(folder)
+            for kind, longitude in [('phone', 120), ('computer', 121)]:
+                data = payload()
+                data['map']['user_location'] = kind
+                receipt = store.create(data)
+                normalized = store.read(receipt['id'])['map']
+                self.assertEqual(normalized['reference']['location'], [longitude, 30])
+                self.assertEqual(normalized['reference']['kind'], 'user')
+                self.assertNotIn('user_location', normalized)
+                with patch('core.location.read_location', side_effect=AssertionError('history must not read live location')):
+                    self.assertIn('reference-card', store.content(store.read(receipt['id'])))
+            locations['phone'].disable()
+            data = payload()
+            data['map']['user_location'] = 'phone'
+            receipt = store.create(data)
+            normalized = store.read(receipt['id'])['map']
+            self.assertIn('location-update?device=phone', receipt['markdown'])
+            self.assertEqual(normalized['location_device'], 'phone')
+            self.assertNotIn('reference', normalized)
+            self.assertIn('定位', normalized['location_note'])
+            self.assertTrue(locations['computer'].status()['usable'])
+
+    def test_missing_stale_and_imprecise_reference_do_not_publish_user_coordinates(self):
+        for changes in ({'user_location': 'phone'}, {'reference': {'name': '我的位置', 'kind': 'user',
+                'location': [120, 30], 'observed_at': (dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=7)).isoformat(), 'accuracy_m': 30}},
+                {'reference': {'name': '我的位置', 'kind': 'user', 'location': [120, 30],
+                    'observed_at': dt.datetime.now(dt.timezone.utc).isoformat(), 'accuracy_m': 1001}}):
+            with self.subTest(changes=changes), tempfile.TemporaryDirectory() as folder:
+                data = payload()
+                data['map'].update(changes)
+                data['map']['points'][0].update(distance='旧距离', distance_m=123, distance_kind='straight')
+                store = ArtifactStore(folder)
+                normalized = store.read(store.create(data)['id'])['map']
+                self.assertNotIn('reference', normalized)
+                self.assertNotIn('distance_m', normalized['points'][0])
+                self.assertEqual(normalized['points'][0]['distance'], '')
+                self.assertIn('定位', normalized['location_note'])
+                self.assertFalse((Path(folder) / 'reminder.sqlite3').exists())
+
+    def test_historic_transport_map_keeps_routes_without_rewriting_saved_data(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store = ArtifactStore(folder)
+            receipt = store.create(payload())
+            path = store.root / (receipt['id'] + '.json')
+            item = store.read(receipt['id'])
+            item['map'].pop('intent')
+            item['map'].update(scene='route', routes=[{'name': '历史公交', 'duration': '历史查询用时'}])
+            saved = json.dumps(item, ensure_ascii=False)
+            path.write_text(saved)
+            content = store.content(store.read(receipt['id']))
+            self.assertIn('历史公交', content)
+            self.assertEqual(path.read_text(), saved)
 
     def test_rejects_malformed_transport_steps(self):
         for steps in ('错误', ['错误'], [{'line': '<script>'}] * 61):
@@ -193,17 +308,26 @@ class ExhibitTests(unittest.TestCase):
             def finish_action(self, *args):
                 pass
         with tempfile.TemporaryDirectory() as folder:
-            receipt = ArtifactStore(folder).create(payload())
-            responses = iter([
-                {'content': [{'type': 'tool_use', 'id': 'one', 'name': 'create_map_view', 'input': {}}]},
-                {'content': [{'type': 'text', 'text': '已整理好地点。'}]},
-            ])
-            conversations = Conversations()
-            flow = ChatFlow(lambda *args: next(responses), [],
-                            {'create_map_view': lambda *args: {'artifact': receipt}}, conversations)
-            result = flow.run({'messages': [{'role': 'user', 'content': '展示地图'}]}, InvocationContext('test'))
-            self.assertIn(receipt['markdown'], result['content'][0]['text'])
-            self.assertIn(receipt['markdown'], conversations.rows[-1][1])
+            for missing_location, model_link in [(False, 'none'), (True, 'none'), (True, 'map'), (True, 'all')]:
+                with self.subTest(missing_location=missing_location, model_link=model_link):
+                    data = payload()
+                    if missing_location: data['map']['user_location'] = 'phone'
+                    receipt = ArtifactStore(folder).create(data)
+                    answer = '已整理好地点。'
+                    if model_link == 'map': answer += '\n' + receipt['markdown'].split('\n')[0]
+                    if model_link == 'all': answer += '\n' + receipt['markdown']
+                    responses = iter([
+                        {'content': [{'type': 'tool_use', 'id': 'one', 'name': 'create_map_view', 'input': {}}]},
+                        {'content': [{'type': 'text', 'text': answer}]},
+                    ])
+                    conversations = Conversations()
+                    flow = ChatFlow(lambda *args: next(responses), [],
+                                    {'create_map_view': lambda *args: {'artifact': receipt}}, conversations)
+                    result = flow.run({'messages': [{'role': 'user', 'content': '展示地图'}]}, InvocationContext('test'))
+                    self.assertIn(receipt['markdown'], result['content'][0]['text'])
+                    self.assertIn(receipt['markdown'], conversations.rows[-1][1])
+                    if missing_location:
+                        self.assertEqual(result['content'][0]['text'].count(receipt['location_update']['url']), 1)
 
 
 if __name__ == '__main__':

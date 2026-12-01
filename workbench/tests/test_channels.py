@@ -140,6 +140,20 @@ class FeishuChannelTests(unittest.TestCase):
             feishu.send_text("x", "k", run=run, config=CONFIG)
         self.assertTrue(caught.exception.uncertain)
 
+    def test_oauth_connection_failure_before_send_is_retryable(self):
+        error={'ok':False,'error':{'type':'network','subtype':'timeout',
+            'message':'API call failed: Post "https://accounts.feishu.cn/oauth/v3/token": dial tcp: lookup accounts.feishu.cn: i/o timeout'}}
+        with self.assertRaises(SendError) as caught:
+            feishu.send_text('fixture','same-key',run=Recorder(error,code=1),config=CONFIG)
+        self.assertFalse(caught.exception.uncertain)
+        self.assertIn('消息尚未发送',str(caught.exception))
+        # A timeout on the message endpoint or a known receipt remains uncertain.
+        for envelope in [dict(error,error=dict(error['error'],message='Post https://open.feishu.cn/open-apis/im/v1/messages: dial tcp: timeout')),
+                         dict(error,data={'message_id':'om_already_sent'})]:
+            with self.assertRaises(SendError) as caught:
+                feishu.send_text('fixture','same-key',run=Recorder(envelope,code=1),config=CONFIG)
+            self.assertTrue(caught.exception.uncertain)
+
     def test_missing_message_id_is_uncertain(self):
         run = Recorder({"ok": True, "data": {}})
         with self.assertRaises(SendError) as caught:
