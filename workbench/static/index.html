@@ -5,12 +5,13 @@
   <meta name="reminder-token" content="{{TOKEN}}">
   <title>工作台 · 大肥鱼</title>
   <link rel="icon" href="/brand.png" type="image/png">
-  <link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/dashboard.css"><link rel="stylesheet" href="/fish.css"><link rel="stylesheet" href="/theme.css"><link rel="stylesheet" href="/execution.css"><link rel="stylesheet" href="/timeline.css"><link rel="stylesheet" href="/chat-history.css"><link rel="stylesheet" href="/workspace.css"><link rel="stylesheet" href="/focus.css"><link rel="stylesheet" href="/agent-chat.css"><script src="/navigation.js" defer></script><script src="/time-view.js" defer></script><script src="/app.js" defer></script><script src="/execution.js" defer></script><script src="/timeline.js" defer></script><script src="/fish-entry.js" defer></script><link rel="stylesheet" href="/chat-artifacts.css"><script src="/chat-artifacts.js" defer></script><script src="/fish-markdown.js" defer></script><link rel="stylesheet" href="/chat-visuals.css"><script src="/chat-visuals.js" defer></script><script src="/chat-markdown.js" defer></script><script src="/fish.js" defer></script><script src="/agent-chat.js" defer></script><link rel="stylesheet" href="/local-windows.css"><script src="/local-windows.js" defer></script><script src="/chat-history.js" defer></script>
+  <link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/dashboard.css"><link rel="stylesheet" href="/fish.css"><link rel="stylesheet" href="/theme.css"><link rel="stylesheet" href="/execution.css"><link rel="stylesheet" href="/timeline.css"><link rel="stylesheet" href="/chat-history.css"><link rel="stylesheet" href="/workspace.css"><link rel="stylesheet" href="/focus.css"><link rel="stylesheet" href="/agent-chat.css"><script src="/navigation.js" defer></script><script src="/time-view.js" defer></script><script src="/app.js" defer></script><script src="/execution.js" defer></script><script src="/timeline.js" defer></script><link rel="stylesheet" href="/chat-artifacts.css"><script src="/chat-artifacts.js" defer></script><script src="/fish-markdown.js" defer></script><link rel="stylesheet" href="/chat-visuals.css"><script src="/chat-visuals.js" defer></script><script src="/chat-markdown.js" defer></script><script src="/agent-chat.js" defer></script><link rel="stylesheet" href="/local-windows.css"><script src="/local-windows.js" defer></script><script src="/chat-history.js" defer></script>
   <link rel="stylesheet" href="/inspection-inputs.css"><script src="/inspection-inputs.js" defer></script>
   <link rel="stylesheet" href="/files.css"><script src="/files.js" defer></script>
   <link rel="stylesheet" href="/manager-credits.css"><script src="/manager-credits.js" defer></script>
   <script src="/user-location.js" defer></script>
   <link rel="stylesheet" href="/agent-capabilities.css"><script src="/agent-capabilities.js" defer></script>
+  <link rel="stylesheet" href="/notifications.css"><script src="/notifications.js" defer></script>
 </head>
 <body class="workbench-page">
 <button id="nav-scrim" class="nav-scrim" aria-label="关闭导航" tabindex="-1"></button>
@@ -21,12 +22,13 @@
   </div>
   <nav class="sidebar-primary" aria-label="主导航">
     <button class="nav active" data-section="overview" data-view="overview" aria-current="page"><span data-icon="home"></span>总览</button>
-    <button class="nav" data-section="chat" data-view="fish"><span data-icon="message"></span>聊天</button>
+    <button class="nav" data-section="chat" data-view="daxiaojie"><span data-icon="message"></span>聊天</button>
     <a class="nav" href="/tank"><span data-icon="fish"></span>鱼缸</a>
     <button class="nav" data-section="items" data-view="items"><span data-icon="check"></span>事项</button>
     <button class="nav" data-section="tasks" data-view="work"><span data-icon="play"></span>任务</button>
     <button class="nav" data-section="records" data-view="codex"><span data-icon="history"></span>记录</button>
     <button class="nav" data-view="files"><span data-icon="folder"></span>文件</button>
+    <button class="nav" data-view="inbox" data-agent-nav hidden><span data-icon="clipboard-check"></span><span>文本箱</span></button>
   </nav>
   <div class="sidebar-bottom">
     <details id="nav-tools" class="nav-tools"><summary><span data-icon="settings"></span><span>工具与设置</span><span class="nav-tools-chevron" data-icon="chevron"></span></summary>
@@ -42,7 +44,7 @@
 <main>
   <header class="topbar">
     <div class="topbar-title"><button id="menu-toggle" class="icon-button mobile-menu" aria-label="打开导航" aria-expanded="false" aria-controls="navigation"><span data-icon="home"></span></button><span class="workspace-name">个人工作台</span><span class="slash">/</span><span id="breadcrumb">工作台</span></div>
-    <div class="topbar-actions"><span class="connection" id="connection" role="status">连接中</span>
+    <div class="topbar-actions"><div class="notification-wrapper"><button id="notifications-toggle" class="icon-button" aria-label="通知" title="通知" aria-expanded="false" aria-controls="notifications-panel"><span data-icon="bell"></span></button><section id="notifications-panel" class="popover" aria-label="通知" hidden><div class="popover-heading"><h2>通知</h2><button id="notifications-close" class="icon-button" type="button" aria-label="关闭通知"><span data-icon="close"></span></button></div><div id="notifications-list" role="status"></div><button id="notifications-history" class="button secondary full" type="button">查看执行记录</button></section></div><span class="connection" id="connection" role="status">连接中</span>
       <div class="remote-wrapper">
         <button id="remote-toggle" class="button secondary compact" aria-expanded="false" aria-controls="remote-panel"><span data-icon="globe"></span><span id="remote-label">仅本地</span><span data-icon="chevron"></span></button>
         <section id="remote-panel" class="popover" aria-labelledby="access-heading" hidden>
@@ -57,12 +59,8 @@
     </div>
   </header>
   <nav id="section-navigation" class="section-navigation" aria-label="当前分区导航" hidden>
-    <div class="section-links" data-section-nav="chat" aria-label="选择助手" hidden>
-      <button class="section-link" data-view="fish" data-tooltip="小鱼" aria-label="小鱼"><img class="agent-nav-avatar" src="/brand.png" width="20" height="20" alt=""><span class="section-label">小鱼</span></button>
-      <button class="section-link" data-view="bailong" data-agent-nav data-tooltip="白龙" aria-label="白龙" hidden><span data-icon="terminal"></span><span class="section-label">白龙</span></button>
-      <button class="section-link" data-view="hakimi" data-agent-nav data-tooltip="哈基米" aria-label="哈基米" hidden><span data-icon="message"></span><span class="section-label">哈基米</span></button>
+    <div class="section-links" data-section-nav="chat" aria-label="当前助手" hidden>
       <button class="section-link" data-view="daxiaojie" data-agent-nav data-tooltip="大小姐" aria-label="大小姐" hidden><span data-icon="message"></span><span class="section-label">大小姐</span></button>
-      <button class="section-link" data-view="inbox" data-agent-nav data-tooltip="文本箱" aria-label="文本箱" hidden><span data-icon="clipboard-check"></span><span class="section-label">文本箱</span></button>
     </div>
     <div class="section-links" data-section-nav="items" aria-label="事项页面" hidden>
       <button class="section-link" data-view="items">事项</button><button class="section-link" data-view="timeline">时间线</button><button class="section-link" data-view="inspection">检查待办</button>
@@ -95,10 +93,6 @@
     </div>
     <article class="panel ai-meters"><div class="panel-head"><h2>AI 任务</h2><button class="text-button" data-go="auto">全部<span data-icon="arrow"></span></button></div><div id="ai-meters" class="meter-list"></div></article>
   </section>
-  <section id="fish" class="view" hidden><div class="fish-layout chat-layout"><section class="conversation chat-conversation"><div class="conversation-head"><div class="fish-identity"><img class="fish-head-avatar" src="/brand.png" alt="小鱼头像" width="48" height="48"><div><p class="eyebrow">你的日常伙伴</p><h2 class="conversation-title">小鱼</h2><p id="fish-connection">正在和桌面上的小鱼连接…</p></div></div><div class="fish-heading-actions" data-focus-slot><span class="presence" id="fish-presence"><i aria-hidden="true"></i>连接中</span><button id="fish-memory-open" type="button">我们的记忆</button><button type="button" id="fish-aside-toggle" class="fish-aside-toggle agent-tool" aria-label="小鱼设置" title="小鱼设置" aria-expanded="false" aria-controls="fish-aside"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h6m4 0h6M4 17h10m4 0h2"/><circle cx="12" cy="7" r="2"/><circle cx="16" cy="17" r="2"/></svg></button></div></div><div class="message-history chat-history"><div id="fish-messages" class="messages chat-messages" role="log" aria-label="聊天记录" aria-live="polite" aria-relevant="additions text"><article class="welcome"><img class="fish-welcome-avatar" src="/brand.png" width="72" height="72" alt="小鱼头像"><h2>今天想从哪件事开始？</h2><p>聊聊近况，安排提醒，或一起推进一件事。<br>这里和桌面小鱼，始终是同一个伙伴。</p></article></div><button type="button" id="fish-latest" class="latest-message" hidden>回到最新 ↓</button></div><div id="fish-error" class="error" role="alert" hidden></div><form id="fish-chat-form" class="chat-composer"><label for="fish-message" class="sr-only">和小鱼说句话</label><textarea id="fish-message" rows="1" maxlength="2000" placeholder="聊点什么，或交给我一件事…" required></textarea><div class="composer-foot"><small id="fish-send-hint">Enter 发送 · Shift + Enter 换行</small><span id="fish-character-count" class="composer-count" hidden></span><button type="submit" id="fish-send" disabled>发送<span aria-hidden="true"> ↗</span></button></div></form><p class="chat-note">对话与桌面小鱼同步，任务进展可在执行记录中查看。</p></section>
-<aside class="companion-aside" id="fish-aside"><section class="panel controls"><h2>按你的节奏来</h2><button id="fish-quiet">开启安静模式</button><div><button id="fish-hide">暂时隐藏小鱼</button><button id="fish-show">叫小鱼出来</button></div><button id="fish-exit-open" class="quiet-button">退出小鱼</button><small>隐藏或退出小鱼，工作台的定时任务继续运行。</small></section></aside></div><dialog id="fish-memory-dialog" aria-labelledby="fish-memory-title"><form id="fish-memory-form"><div class="dialog-head"><div><p class="eyebrow">慢慢认识彼此</p><h2 id="fish-memory-title">我们的记忆</h2></div><button type="button" id="fish-memory-close" aria-label="关闭记忆">×</button></div><label>小鱼的名字<input name="name" maxlength="30" required></label><label>希望我怎样称呼你<input name="user_name" maxlength="30" required></label><label>希望我一直记得的事<textarea name="entry_text" rows="5" maxlength="6000" placeholder="写一件希望小鱼长期记得的事，保存后会成为一条记忆…"></textarea></label><p class="muted">保存后会作为一条新的长期记忆进入每次对话，不覆盖旧记忆；重复内容会自动跳过。想删除就在聊天里说“忘掉……”。任务和提醒状态仍以工作台记录为准。</p><details class="memory-entries" id="fish-memory-details" open aria-labelledby="fish-memory-entries-title"><summary class="memory-entries-head"><span id="fish-memory-entries-title">已记住的记忆</span><span id="fish-memory-count"></span></summary><p class="muted">这里只读展示最近更新的条目，点标题可以收起。聊天原文会自动带上，超出上下文预算时会在开头注明省略条数。</p><ul id="fish-memory-list"></ul><p id="fish-memory-empty" class="muted" hidden>还没有额外记住的事。在上面写一句并保存，或聊天里说“记住……”，就会出现在这里。</p></details><button type="submit" id="fish-memory-save">记好啦，保存</button><p id="fish-memory-status" role="status"></p></form></dialog>
-<dialog id="fish-exit-dialog" aria-labelledby="fish-exit-title"><h2 id="fish-exit-title">让小鱼先休息一下？</h2><p>桌面小鱼会退出。工作台、已有定时任务及提醒继续运行。</p><div class="dialog-actions"><button id="fish-exit-cancel">继续陪着我</button><button id="fish-exit-confirm">退出小鱼</button></div></dialog>
-</section>
   <section id="local-windows" class="view" aria-label="独立本地窗口" hidden></section>
   <section id="files" class="view" aria-label="文件浏览与下载" hidden>
     <div class="files-layout">
@@ -122,6 +116,7 @@
   <section id="claude" class="view" data-history-module="claude" hidden></section>
   <section id="work" class="view" hidden>
     <div class="section-tabs" id="work-tabs" aria-label="任务与执行记录"><button class="selected" data-work-tab="tasks" aria-pressed="true">任务</button><button data-work-tab="executions" aria-pressed="false">执行记录</button></div>
+    <article class="panel" id="research-panel" hidden><div class="panel-head"><h2>资料查询</h2><span class="muted">综合资料、遇阻询问、按需继续</span></div><div id="research-body" class="attention-list"></div></article>
     <article class="panel"><div class="list-toolbar"><span id="task-queue-info" class="muted"></span><div class="toolbar-fields"><select id="task-scope" aria-label="按任务筛选执行记录" hidden><option value="all">全部任务</option></select><input id="task-search" type="search" placeholder="搜索任务" aria-label="搜索任务或执行记录"></div></div>
       <div id="task-filters" class="filter-bar"><div class="filter-tabs" aria-label="筛选任务"><button class="active" data-task-filter="all" aria-pressed="true">全部任务</button><button data-task-filter="active" aria-pressed="false">启用 / 待执行</button><button data-task-filter="finished" aria-pressed="false">已结束 / 已关闭</button></div></div>
       <div id="task-table" class="table-wrap"><table><thead><tr><th>任务</th><th>执行方式</th><th>任务状态</th><th>下次执行</th><th>最近执行</th><th>执行记录</th><th></th></tr></thead><tbody id="work-body"></tbody></table></div>
@@ -187,9 +182,16 @@
 <dialog id="task-dialog" class="drawer" aria-labelledby="task-dialog-title">
   <form id="task-form" class="drawer-form"><div class="drawer-head"><div><h2 id="task-dialog-title">安排定时任务</h2><p class="muted">安排系统要做的事。</p></div><button class="icon-button" type="button" data-close="task-dialog" aria-label="关闭新建任务"><span data-icon="close"></span></button></div>
     <div class="drawer-body form-stack">
-      <label>任务类型<select name="action"><option value="query">查询信息并汇报</option><option value="notify">只发送通知</option></select></label>
+      <label>任务类型<select name="action"><option value="query">普通查询 · 公开来源</option><option value="research">资料查询 · 综合整理与持续跟进</option><option value="notify">只发送通知</option></select></label>
       <fieldset><legend>任务内容</legend><label>标题<input name="title" required maxlength="300" placeholder="例如：检查招聘公告"></label><label class="query-field">需要查询什么<textarea name="question" required rows="3" placeholder="描述需要确认的问题"></textarea></label><label class="query-field">公开来源链接<textarea name="sources" required rows="3" placeholder="每行一个官方网页或公告页"></textarea><small>最多 5 个公开链接；需要登录的页面暂不支持。</small></label><label id="task-text-field" hidden>通知内容<textarea name="text" rows="4" placeholder="要发送给自己的内容"></textarea></label></fieldset>
       <fieldset><legend>执行时间</legend><label>何时执行<select name="when"><option value="now">立即处理</option><option value="later">指定时间</option></select></label><label id="task-time-field" hidden>开始时刻（UTC+8）<input name="execute_at" type="datetime-local"><small>到点开始处理，完成后发送结果。</small></label></fieldset>
+      <fieldset class="research-field" hidden><legend>资料与交付</legend>
+        <label>资料范围（可选）<textarea name="research_sources" rows="3" placeholder="每行一个网页、本地文件或目录，也可在查询目标中写明历史记录范围"></textarea></label>
+        <label>工作目录（可选）<input name="research_cwd" maxlength="2000" placeholder="留空为这次查询建立独立目录"><small>报告保存在此目录，原始资料仅作读取。</small></label>
+        <label>交付时刻（UTC+8，可选）<input name="research_deliver_at" type="datetime-local"><small>提前准备好后，到此时刻通过小鱼通知；留空完成后发送。若准备较晚，则完成后发送。</small></label>
+        <label>跟进截止（UTC+8，可选）<input name="research_deadline" type="datetime-local"><small>留空从开始时间起跟进7天；到期停止。遇到登录或决策问题会通知你处理。</small></label>
+        <div class="form-grid"><label>最多执行轮数<input name="research_rounds" type="number" min="1" max="1000000" value="5"><small>延后继续和失败均计入总轮数。</small></label><label>单轮预算（USD）<input name="research_budget" type="number" min="0" max="100" step="0.01" value="3"></label><label>每次评判预算（USD）<input name="research_judge_budget" type="number" min="0.01" max="100" step="0.01" value="1"></label></div>
+      </fieldset>
       <label class="checkbox-label query-field"><input name="notify" type="checkbox" checked><span>查询后发送飞书通知<small>未发现信息或查询失败，也会汇报。</small></span></label>
     </div><div class="drawer-foot"><button class="button secondary" type="button" data-close="task-dialog">稍后再填</button><button class="button primary" id="create-task" type="submit">创建任务</button></div>
   </form>

@@ -4,10 +4,10 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright-core');
 const root=path.resolve(__dirname,'..'),live=process.env.DAFEIYU_MAP_LIVE==='1';
 const output=path.join(root,'worker-state','chat-artifacts-ui');fs.mkdirSync(output,{recursive:true});
 const base=fs.mkdtempSync(path.join(os.tmpdir(),'dafeiyu-artifact-ui-'));
-const server=spawn('python3',[path.join(__dirname,'artifact_ui_server.py'),'--base',base,...(live?['--live']:[])],{stdio:['ignore','pipe','pipe']});
+const server=spawn(process.env.PYTHON||'python3',[path.join(__dirname,'artifact_ui_server.py'),'--base',base,...(live?['--live']:[])],{stdio:['ignore','pipe','pipe']});
 let stderr='';server.stderr.on('data',s=>stderr+=s);
 const ready=new Promise((resolve,reject)=>{let buffer='';server.stdout.on('data',s=>{buffer+=s;const line=buffer.split('\n')[0];try{resolve(JSON.parse(line));}catch{}});server.on('exit',code=>reject(Error('Fixture exited '+code+' '+stderr.slice(-500))));});
-const mockLoader=`window.AMapLoader={load:async()=>{class Map{constructor(id){window.testMap=this;window.testMapCreateCount=(window.testMapCreateCount||0)+1;this.zoom=13;this.center=[];this.overlays=[];document.getElementById(id).textContent='地图交互测试';}add(items){this.overlays.push(...items);}remove(items){this.overlays=this.overlays.filter(item=>!items.includes(item));}destroy(){throw Object.assign(Error('sandbox resize monitor'),{name:'SecurityError'});}addControl(){}on(){}setFitView(overlays){this.fitted=true;this.fitOverlays=overlays;}setCenter(c){this.center=c;}setZoomAndCenter(z,c){this.zoom=z;this.center=c;}getZoom(){return this.zoom;}}class Marker{constructor(o){this.o=o;this.handlers={};}getContent(){return this.o.content;}setzIndex(){}on(n,f){this.handlers[n]=f;}show(){this.visible=true;}hide(){this.visible=false;}}class Polyline{constructor(o){this.o=o;}}class Circle{}window.AMap={Map,Marker,Polyline,Circle,Scale:class{},Pixel:class{}};return window.AMap;}};`;
+const mockLoader=`window.AMapLoader={load:async()=>{class Map{constructor(id){window.AMap.DomUtil.watchSize();window.testMap=this;window.testMapCreateCount=(window.testMapCreateCount||0)+1;this.zoom=13;this.center=[];this.overlays=[];document.getElementById(id).textContent='地图交互测试';}add(items){this.overlays.push(...items);}remove(items){this.overlays=this.overlays.filter(item=>!items.includes(item));}destroy(){throw Object.assign(Error('sandbox resize monitor'),{name:'SecurityError'});}addControl(){}on(){}setFitView(overlays){this.fitted=true;this.fitOverlays=overlays;}setCenter(c){this.center=c;}setZoomAndCenter(z,c){this.zoom=z;this.center=c;}getZoom(){return this.zoom;}}class Marker{constructor(o){this.o=o;this.handlers={};}getContent(){return this.o.content;}setzIndex(){}on(n,f){this.handlers[n]=f;}show(){this.visible=true;}hide(){this.visible=false;}}class Polyline{constructor(o){this.o=o;}}class Circle{}window.AMap={DomUtil:{watchSize(){throw Error('Unsafe iframe size monitor used');},watchSize2(){}},Map,Marker,Polyline,Circle,Scale:class{},Pixel:class{}};return window.AMap;}};`;
 (async()=>{
  const fixture=await ready,origin='http://127.0.0.1:'+fixture.port;
  // Mock a configured map in deterministic mode. No real API key is needed.
@@ -18,12 +18,13 @@ const mockLoader=`window.AMapLoader={load:async()=>{class Map{constructor(id){wi
   await page.route('https://store.is.autonavi.com/showpic/fixture.jpg',route=>route.fulfill({contentType:'image/png',body:fs.readFileSync(path.join(root,'static/brand.png'))}));
   if(!live)await page.route('https://webapi.amap.com/loader.js',route=>route.fulfill({contentType:'application/javascript',body:mockLoader}));
   const unauth=await page.request.get(origin+'/api/chat-artifacts/'+fixture.map.id);assert.equal(unauth.status(),401);
-  const agents=[{id:'bailong',name:'白龙'},{id:'daxiaojie',name:'大小姐'}];
+  const agents=[{id:'daxiaojie',name:'大小姐'}];
   const state={settings:{enabled:false,model:'demo'},items:[],reminders:[],runs:[],work_tasks:[],work_runs:[],notifications:[],task_schedules:[],progress_events:[],sync_jobs:[],auto:{tasks:[],turns:[]},task_view:{definitions:[],executions:[],execution_count:0},model_policy:{options:[],cooldowns:[]},tunnel:{status:'disabled'}};
   await page.route(origin+'/api/**',async route=>{
    const p=new URL(route.request().url()).pathname,json=data=>route.fulfill({contentType:'application/json',body:JSON.stringify(data)});
    if(p.startsWith('/api/chat-artifacts/'))return route.continue();
    if(p==='/api/agents')return json({agents});
+   if(p==='/api/notifications')return json({notifications:[]});
    if(p==='/api/manager/credits')return json({status:'ready',balance:1234,accounts:2,realms:{cn:{status:'ready',balance:1000,accounts:1,updated_at:Date.now()/1000},global:{status:'ready',balance:234,accounts:1,updated_at:Date.now()/1000}},refreshing:false});
       if(p==='/api/state')return json(state);
    if(p==='/api/links')return json({checks:[]});
@@ -41,7 +42,7 @@ const mockLoader=`window.AMapLoader={load:async()=>{class Map{constructor(id){wi
   const report=[];
   for(const [width,height] of [[1440,1050],[390,844]]){
    await page.setViewportSize({width,height});
-   for(const id of ['fish','bailong','daxiaojie']){
+   for(const id of ['daxiaojie']){
     await page.goto(origin+'/?view='+id);
     const card=page.locator('#'+id+' .artifact-card').first();await card.waitFor();await card.locator('iframe').waitFor();
     const frame=card.locator('iframe').contentFrame();await frame.locator('.place').first().waitFor();
@@ -228,9 +229,9 @@ const mockLoader=`window.AMapLoader={load:async()=>{class Map{constructor(id){wi
   }
   await page.goto(origin+'/artifacts/'+fixture.html.id);const html=page.locator('iframe').contentFrame();
   await html.locator('#counter').click();assert.equal(await html.locator('#counter').textContent(),'点击 1');assert.equal(await html.locator('#isolation').textContent(),'isolated');
-  // Reload restores the durable page reference and data in all chat views.
-  await page.goto(origin+'/?view=bailong');await page.locator('#bailong .artifact-frame').first().waitFor();await page.reload();
-  await page.locator('#bailong .artifact-frame').first().contentFrame().locator('.place').first().waitFor();
+  // Reload restores the durable page reference and data in the current chat view.
+  await page.goto(origin+'/?view=daxiaojie');await page.locator('#daxiaojie .artifact-frame').first().waitFor();await page.reload();
+  await page.locator('#daxiaojie .artifact-frame').first().contentFrame().locator('.place').first().waitFor();
   const content=await page.request.get(origin+'/artifacts/'+fixture.html.id+'/content');assert.equal(content.status(),200);
   const csp=content.headers()['content-security-policy'];assert(csp.includes('sandbox allow-scripts'));assert(!csp.includes('allow-same-origin'));
   assert.deepEqual(errors,[]);

@@ -12,6 +12,7 @@ import os
 import socket
 import subprocess
 import threading
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -22,11 +23,12 @@ from chat_history.parsers import clean
 
 FEISHU = os.environ.get('FISH_FEISHU_MCP', 'http://127.0.0.1:3333/mcp')
 XHS = os.environ.get('FISH_XHS_MCP', 'http://127.0.0.1:18060/mcp')
+MEITUAN = os.environ.get('FISH_MEITUAN_MCP', 'http://127.0.0.1:18080/mcp')
 BRIDGE = Path(__file__).with_name('mcp_bridge.py')
 MAX_OUTPUT = 12000
 
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-_LOCKS = {FEISHU: threading.Lock(), XHS: threading.Lock()}
+_LOCKS = {FEISHU: threading.Lock(), XHS: threading.Lock(), MEITUAN: threading.Lock()}
 _ID = 0
 _ID_LOCK = threading.Lock()
 
@@ -96,11 +98,25 @@ def _bridge(endpoint, name, arguments, timeout):
 
 
 def _dispatch(endpoint, name, arguments, timeout):
+    # The Meituan/Dianping MCP drives a Windows Chrome, so it listens on the
+    # Windows side; Windows workbench talks to it directly instead of bridging.
+    if endpoint == MEITUAN and os.name == 'nt':
+        # The server queues each browser separately and counts queue wait in
+        # its deadline. A second client lock would hide that wait from it.
+        return _call_direct(endpoint, name, arguments, timeout)
     if _wsl.on_windows():
         return _bridge(endpoint, name, arguments, timeout)
     lock = _LOCKS.setdefault(endpoint, threading.Lock())
-    with lock:
-        return _call_direct(endpoint, name, arguments, timeout)
+    started = time.monotonic()
+    if not lock.acquire(timeout=timeout):
+        raise TimeoutError('MCP queue timeout')
+    try:
+        left = timeout - (time.monotonic() - started)
+        if left <= 0:
+            raise TimeoutError('MCP queue timeout')
+        return _call_direct(endpoint, name, arguments, left)
+    finally:
+        lock.release()
 
 
 def _error_text(text):
@@ -124,7 +140,12 @@ def _error_text(text):
 def _normalize(payload):
     error = payload.get('error')
     if isinstance(error, dict):
-        return {'error': str(error.get('message') or error) or '外部服务返回错误'}
+        result = {'error': str(error.get('message') or error) or '外部服务返回错误'}
+        detail = error.get('data')
+        if isinstance(detail, dict) and isinstance(detail.get('error_code'), str):
+            result['error_code'] = detail['error_code']
+            result['details'] = detail
+        return result
     if error:
         return {'error': str(error)}
     result = payload.get('result') or {}
@@ -201,6 +222,10 @@ def call_tool(endpoint, name, arguments, timeout=25, raw=False):
     if budget is not None and budget <= 0:
         return {'error': '本轮时间已耗尽，此操作未执行'}
     args = dict(arguments or {})
+    if endpoint == MEITUAN:
+        if budget < 0.3:
+            return {'error': '本轮剩余时间不足，查询未执行', 'error_code': 'timeout'}
+        args['_timeout_ms'] = min(60000, int((budget - 0.15) * 1000))
     if endpoint == FEISHU:
         args.setdefault('useUAT', True)
     try:

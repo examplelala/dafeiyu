@@ -2,6 +2,7 @@
 workbench/*.sqlite3
 workbench/*.sqlite3-*
 workbench/auto-state/
+workbench/research-work/
 workbench/backups/
 workbench/worker-state/
 workbench/input-cache/

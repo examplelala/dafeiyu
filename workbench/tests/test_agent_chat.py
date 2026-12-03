@@ -569,7 +569,7 @@ class AgentChatHttpTests(unittest.TestCase):
         headers = self.login()
         status, _, body = self.request('GET', '/api/agents', headers=headers)
         self.assertEqual(status, 200)
-        self.assertEqual(len(json.loads(body)['agents']), 2)
+        self.assertEqual([row['id'] for row in json.loads(body)['agents']], ['daxiaojie'])
         with mock.patch.object(agent_chat, 'state', return_value={'sessions':[], 'active':''}) as state, \
                 mock.patch.object(agent_chat, 'messages', return_value={'messages':[]}) as fetch:
             for agent_id in ['bailong', 'daxiaojie']:

@@ -78,12 +78,25 @@
       ]
     },
     {
+      "id": "local-food",
+      "name": "附近外卖与团购",
+      "note": "Windows 查询服务：美团显示窗口，点评默认后台查询，不下单。已实测关键词搜索、部分菜单、美团评价与点评团购；美团附近首页受限，点评半径筛选仍需另外核对位置，不保证搜全。账号券自动匹配与结算价尚未接通。",
+      "items": [
+        {"id": "food.nearby", "name": "查附近外卖商家", "description": "按位置查询外卖商家，首页列表目前受到平台限制，不能保证成功。用户指定位置优先，否则手机、电脑定位；都不可用时询问。关键词搜索是独立入口，查询会切换并核验收货地址。", "sources": [{"kind": "MCP", "name": "meituan-mcp"}]},
+        {"id": "food.search", "name": "搜索外卖商家与菜品", "description": "按关键词搜索，返回店铺和推荐商品价格；位置同“查附近外卖”，用户指定优先，其次手机、电脑位置，都没有时先询问。", "sources": [{"kind": "MCP", "name": "meituan-mcp"}]},
+        {"id": "food.menu", "name": "读取外卖店铺菜单", "description": "沿用选定分店 ID 和坐标，整理网页已加载分类、商品和规格价格；返回部分菜单及截断标记，不承诺整店完整菜单。", "sources": [{"kind": "MCP", "name": "meituan-mcp"}]},
+        {"id": "food.reviews", "name": "读取外卖店铺部分评价", "description": "沿用选定分店 ID 与同组坐标，读取最多20条已加载评论正文、总评论数与可取得的分项评分；不保证完整或具有代表性，不返回评价者账号。", "sources": [{"kind": "MCP", "name": "meituan-mcp"}]},
+        {"id": "food.deals", "name": "查团购套餐与代金券", "description": "按明确城市和关键词搜索点评商户，读取指定门店套餐页面价格；不是坐标附近搜索，不购买、不核销。", "sources": [{"kind": "MCP", "name": "meituan-mcp"}]}
+      ]
+    },
+    {
       "id": "workbench",
       "name": "工作台提醒与查询",
       "note": "已发现 reminder-progress 和 scheduled-info-check Skill；沿用正式工作台处理，不另起第二份服务。",
       "items": [
         {"id": "workbench.progress", "name": "记录已有事项的完成、取消与改期", "description": "按已有事项同步进展与关联提醒。", "sources": [{"kind": "Skill", "name": "reminder-progress"}]},
-        {"id": "workbench.check", "name": "登记公开信息查询并通知", "description": "支持立即或定时读取公开网页；具体范围按 Skill 规则处理。", "sources": [{"kind": "Skill", "name": "scheduled-info-check"}]}
+        {"id": "workbench.check", "name": "登记公开信息查询并通知", "description": "支持立即或定时读取公开网页；具体范围按 Skill 规则处理。", "sources": [{"kind": "Skill", "name": "scheduled-info-check"}]},
+        {"id": "workbench.research", "name": "资料查询与持续跟进", "description": "综合网页、本地文件和授权历史；可预约开始与交付，遇阻由小鱼提问，在总轮次和截止内延后继续。浏览器取决于执行器已配置工具。", "sources": [{"kind": "工作台工具", "name": "research_materials"}]}
       ]
     },
     {

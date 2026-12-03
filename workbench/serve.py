@@ -111,7 +111,8 @@ class Console(ThreadingHTTPServer):
         with self._fish_lock:
             if self._fish is None:
                 self._fish = create_service()
-                self._fish.bind_application(self.application)
+                from app.notification_replies import NotificationReplies
+                self._fish.bind_application(self.application, NotificationReplies(self.application, self.local_windows))
             return self._fish
 
     def agent_events(self):
@@ -313,7 +314,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(403, {"error": "页面操作凭证已过期，请刷新网页后重试", "code": "page_token_expired"})
         try:
             size = int(self.headers.get("Content-Length", "0"))
-            max_size = (524288 if self.path == "/api/inspection/import" else 262144 if self.path == "/api/auto/create" else 65536 if self.path == "/api/fish/memory"
+            max_size = (524288 if self.path == "/api/inspection/import" else 262144 if self.path in ("/api/auto/create", "/api/research/create") else 65536 if self.path in ("/api/fish/memory", "/api/assistant/tools/invoke")
                         # Up to 4 images (10 MB each, base64 encoded) for 白龙 / 大小姐.
                         else 56 * 1024 * 1024 if (re.fullmatch(r"/api/agents/[a-z]+/send", self.path) or re.fullmatch(r"/api/local-windows/[a-f0-9]{32}/send", self.path) or re.fullmatch(r"/api/agents/hakimi/windows/[a-f0-9]{32}/send", self.path)) else 16384)
             if not 0 <= size <= max_size:
@@ -389,11 +390,11 @@ def main():
     if len(password) < 6:
         raise ValueError("remote-access.key 口令至少需要 6 个字符")
     server = Console(("127.0.0.1", args.port), args.db, password, allow_local=True)
-    server.start_dispatch()
     try:
         server.fish_service().resume_if_running()
     except Exception:
         print('小鱼适配模块尚未就绪；工作台继续运行。', flush=True)
+    server.start_dispatch()
     kick_running(server.store)
     url = f"http://127.0.0.1:{server.server_port}"
     print(f"大肥鱼：{url}\n数据库：{server.store.path}\n按 Ctrl+C 关闭管理页服务；Windows 定时任务独立运行。", flush=True)

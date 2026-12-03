@@ -2,7 +2,7 @@
 const assert=require('assert'),fs=require('fs'),path=require('path'),os=require('os'),{spawn}=require('child_process');
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright-core');
 (async()=>{
- const server=spawn('python3',['-u',path.join(__dirname,'files_ui_server.py')],{stdio:['ignore','pipe','pipe']});
+ const server=spawn(process.env.PYTHON||'python3',['-u',path.join(__dirname,'files_ui_server.py')],{stdio:['ignore','pipe','pipe']});
  let diagnostics='',browser;server.stderr.on('data',b=>diagnostics+=b);
  try{
   const fixture=await new Promise((resolve,reject)=>{let text='';const timer=setTimeout(()=>reject(Error('Fixture timeout '+diagnostics)),20000);server.stdout.on('data',b=>{text+=b;const i=text.indexOf('\n');if(i>=0){clearTimeout(timer);try{resolve(JSON.parse(text.slice(0,i)));}catch(e){reject(e);}}});server.on('exit',code=>{clearTimeout(timer);reject(Error('Fixture exited '+code+' '+diagnostics));});});
@@ -33,7 +33,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright-core');
    assert.equal(download.suggestedFilename(),fixture.name);assert.equal(await download.failure(),null);
    const downloaded=fs.readFileSync(await download.path(),'utf8');assert(downloaded.includes('原文件下载测试'));
    assert.equal(await page.evaluate(()=>window.fileInjected),undefined);
-   await page.locator('#files-breadcrumbs button').filter({hasText:'测试空间'}).click();
+   assert.equal(await page.locator('#files-breadcrumbs [data-open-path]').first().getAttribute('data-open-path'),fixture.root);await page.locator('#files-breadcrumbs [data-open-path]').first().click();await page.waitForFunction(()=>document.querySelectorAll('#files .files-row').length===100);
    await page.locator('#files-query').fill('终稿');await page.locator('#files-search').click();
    await page.waitForFunction(()=>document.querySelector('#files-status').textContent.startsWith('搜索完成'));
    assert.equal(await page.locator('#files .files-row').count(),1);

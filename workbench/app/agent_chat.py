@@ -92,7 +92,7 @@ def agent(agent_id):
 
 def list_agents(hide_bailong=False):
     rows = [{'id': key, 'name': info['name'], 'avatar_url': '/api/agents/'+key+'/avatar'}
-            for key, info in configured_agents().items() if not (hide_bailong and info.get("hidden"))]
+            for key, info in configured_agents().items() if key == 'daxiaojie']
     from .agent_avatars import avatar_version
     for row in rows:
         version = avatar_version(configured_agents()[row['id']]['project'])

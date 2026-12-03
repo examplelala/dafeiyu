@@ -85,6 +85,8 @@ class LocalWindows:
         self.bridge = None
         self.thread = None
         self.titles = None
+        from .local_window_history import WindowHistory
+        self.history = WindowHistory(self)
         if self.enabled:
             self._schema()
             from .local_window_titles import WindowTitles
@@ -129,6 +131,8 @@ class LocalWindows:
             if 'agent_id' not in columns:
                 db.execute("ALTER TABLE local_windows ADD COLUMN agent_id TEXT NOT NULL DEFAULT 'daxiaojie'")
             db.execute('CREATE INDEX IF NOT EXISTS idx_local_windows_agent ON local_windows(agent_id,archived)')
+            db.execute('CREATE INDEX IF NOT EXISTS idx_local_events_turn ON local_window_events(window_id,turn_id,seq)')
+            db.execute('CREATE INDEX IF NOT EXISTS idx_local_turns_window ON local_window_turns(window_id)')
             # Windows started before auto-naming keep their default title; name them now.
             for row in db.execute("SELECT w.id,w.title,t.text FROM local_windows w JOIN local_window_turns t "
                                   "ON t.id=(SELECT id FROM local_window_turns WHERE window_id=w.id ORDER BY rowid LIMIT 1) "
@@ -178,14 +182,14 @@ class LocalWindows:
         if not self.enabled: return {'enabled': False, 'connected': False, 'windows': []}
         self.require_agent(agent_id)
         with self.store.connect() as db:
-            rows = [dict(r) for r in db.execute('SELECT w.*,(SELECT COUNT(*) FROM local_window_turns t WHERE t.window_id=w.id) AS turn_count FROM local_windows w WHERE archived=? AND agent_id=? ORDER BY number', (int(archived),agent_id))]
+            rows = [dict(r) for r in db.execute('SELECT w.*,(SELECT COALESCE(MAX(seq),0) FROM local_window_events e WHERE e.window_id=w.id) AS cursor,(SELECT COUNT(*) FROM local_window_turns t WHERE t.window_id=w.id) AS turn_count FROM local_windows w WHERE archived=? AND agent_id=? ORDER BY number', (int(archived),agent_id))]
             for row in rows:
                 latest = db.execute('SELECT id,status,error FROM local_window_turns WHERE window_id=? ORDER BY rowid DESC LIMIT 1', (row['id'],)).fetchone()
                 row['latest_turn'] = dict(latest) if latest else None
                 row['connected'] = self.connected
         return {'enabled': True, 'connected': self.connected, 'windows': rows, 'shared_directory': True}
 
-    def create(self, title='', title_source=None, agent_id='daxiaojie'):
+    def create(self, title='', title_source=None, agent_id='daxiaojie', *, identity=None):
         self.require_agent(agent_id)
         if not self.connected: raise BridgeUnavailable('Bridge 未连接，暂时不能新建窗口')
         title = self._title(title)
@@ -193,10 +197,17 @@ class LocalWindows:
         if title_source is None:
             # Older pages send only the title; a default name may still be auto-titled.
             title_source = 'custom' if title and not DEFAULT_TITLE.fullmatch(title) else 'auto'
-        identity = uuid.uuid4().hex
+        if identity is not None and (not isinstance(identity, str) or not ID.fullmatch(identity)):
+            raise ValueError('窗口编号无效')
+        identity = identity or uuid.uuid4().hex
         stamp = now()
         with self.mutation:
             with self.store.connect() as db:
+                previous = db.execute('SELECT agent_id,archived FROM local_windows WHERE id=?', (identity,)).fetchone()
+                if previous:
+                    if previous['agent_id'] != agent_id or previous['archived']:
+                        raise WindowConflict('关联窗口已归档或归属不符，请在大小姐中核对')
+                    return self.snapshot(identity)
                 db.execute('BEGIN IMMEDIATE')
                 number = db.execute('SELECT COALESCE(MAX(number),0)+1 FROM local_windows').fetchone()[0]
                 db.execute('INSERT INTO local_windows(id,number,title,session_key,created_at,updated_at,title_source,agent_id) VALUES(?,?,?,?,?,?,?,?)',
@@ -404,69 +415,8 @@ class LocalWindows:
                     self._event(db, identity, '', 'restored', {})
         return self.snapshot(identity)
 
-    def snapshot(self, identity):
-        with self.store.connect() as db:
-            window=self.window(identity,db,archived=True)
-            media_base = '/api/local-windows' if window['agent_id']=='daxiaojie' else '/api/agents/'+window['agent_id']+'/windows'
-            turns=[dict(r) for r in db.execute('SELECT * FROM (SELECT rowid AS ordering,* FROM local_window_turns WHERE window_id=? ORDER BY rowid DESC LIMIT 100) ORDER BY ordering',(identity,))]
-            events=[dict(r) for r in db.execute('SELECT * FROM (SELECT * FROM local_window_events WHERE window_id=? ORDER BY seq DESC LIMIT 1000) ORDER BY seq',(identity,))]
-            permission=None;submitted=None
-            for event in events:
-                event['payload']=json.loads(event['payload'])
-                if event['kind']=='permission':permission=event['payload'];submitted=None
-                elif event['kind']=='permission_submitted':submitted=event['payload']
-            if not turns or turns[-1]['status'] not in ACTIVE:permission=None
-            messages=[]
-            for turn in turns:
-                images=json.loads(turn.pop('images'));turn.pop('ordering',None)
-                messages.append({'id':'user:'+turn['id'],'sender':'user','type':'text','text':turn['text'],
-                    'images':[f'{media_base}/{identity}/media/{turn["id"]}/input/{i}' for i in range(len(images))]})
-                terminal=turn['status'] in ('completed','failed','stopped','interrupted')
-                preview=None;progress=None;notes=[]
-                for event in events:
-                    if event['turn_id']!=turn['id']:continue
-                    payload=event['payload'];kind=event['kind'];eid='event:'+str(event['seq'])
-                    if kind in ('preview_start','update_message','reply_stream'):
-                        content=payload.get('content') or payload.get('full_text') or ''
-                        decoded=progress_content(content)
-                        if decoded is not None:progress=decoded
-                        else:preview={'id':'preview:'+turn['id'],'sender':'bot','type':'text','text':content}
-                    elif kind=='delete_message':preview=None
-                    elif kind in ('reply','card','buttons'):
-                        card=payload.get('card');text=payload.get('content','')
-                        if card: text='\n'.join(str(e.get('content') or e.get('text') or '') for e in card.get('elements',[]))
-                        decoded=progress_content(text)
-                        if decoded is not None:progress=decoded
-                        elif text and text!=turn['final_text']:notes.append({'kind':'info','text':text})
-                    elif kind in ('image','file'):
-                        messages.append({'id':eid,'sender':'bot','type':kind,'text':payload.get('file_name') or '附件',
-                            'url':f'{media_base}/{identity}/media/{turn["id"]}/{event["seq"]}/0'})
-                records=dict(progress or {'items': [], 'truncated': False})
-                if progress is None:records['items']=notes[-200:]
-                records['state']=turn['status']
-                records['duration']=turn_duration(turn)
-                messages.append({'id':'progress:'+turn['id'],'turn_id':turn['id'],'sender':'bot',
-                                 'type':'progress','progress':records})
-                if terminal:
-                    text=turn['final_text'] or turn['error'] or ('任务已停止' if turn['status']=='stopped' else '本轮没有文字结果')
-                    if window['agent_id'] == 'daxiaojie':
-                        context = claude_context_remaining(window.get('agent_session_id'), turn.get('finished_at'))
-                    elif window['agent_id'] == 'hakimi':
-                        context = antigravity_context_remaining(window.get('agent_session_id'), turn.get('finished_at'))
-                    else:
-                        context = ''
-                    footer=reply_footer_lines(window['agent_id'], records.get('duration'), context)
-                    if turn['status']=='completed' and turn['final_text']:
-                        # A finished answer is a normal reply, not a titled card.
-                        messages.append({'id':'result:'+turn['id'],'sender':'bot','type':'text','text':turn['final_text'],'footer':footer})
-                    else:
-                        messages.append({'id':'result:'+turn['id'],'sender':'bot','type':'card','text':text,
-                            'card':{'title':'执行状态','markdown':text,'color':'orange'},'footer':footer})
-                elif preview: messages.append(preview)
-            pushes=[dict(r) for r in db.execute('SELECT p.turn_id,d.status,d.receipt,d.error FROM local_window_pushes p JOIN message_deliveries d ON d.message_id=p.message_id AND d.channel=\'feishu\' WHERE p.window_id=?',(identity,))]
-            cursor=db.execute('SELECT COALESCE(MAX(seq),0) FROM local_window_events WHERE window_id=?',(identity,)).fetchone()[0]
-        return {'window':window,'turns':turns,'messages':messages,'permission':permission,'permission_submitted':submitted,
-                'pushes':pushes,'cursor':cursor,'connected':self.connected}
+    def snapshot(self, identity, **options):
+        return self.history.snapshot(identity, **options)
 
     def media(self, identity, turn, source, index):
         self.window(identity,archived=True)

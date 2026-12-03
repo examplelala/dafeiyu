@@ -4,10 +4,10 @@ import json
 from pathlib import Path
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from core.location import read_location, update_link
+from core.location import read_location, preferred_location, update_link
 
 TOOL = {'name': 'get-current-location',
-        'description': '读取最近同步的手机位置，computer 单独返回电脑位置。仅 usable=true 时使用 fix。位置过期或不可用时，把 update.markdown 和 instruction 给用户，点开专页即可尝试更新，不用让用户寻找设置。此工具只读，不代表刚完成定位；更新后重新读取。用户指定地点优先，不混用手机和电脑。',
+        'description': '读取共享位置：优先手机位置，手机不可用时用电脑位置（preferred 已按此顺序选好）。用户明确给出的地点或坐标优先于 preferred。仅 usable=true 时使用 fix；手机和电脑都不可用时不要猜坐标，把 update.markdown 和 instruction 给用户，请用户给地点或刷新定位。此工具只读，不代表刚完成定位；更新后重新读取。',
         'inputSchema': {'type': 'object', 'properties': {}, 'additionalProperties': False}}
 
 
@@ -35,6 +35,9 @@ def respond(request, database=None):
         value['computer'] = {k: computer[k] for k in ('usable', 'reason', 'max_age_hours')}
         value['computer']['fix'] = computer['fix'] if computer['usable'] else {}
         value['computer']['update'] = update_link(Path(path).parent, 'computer')
+        preferred = preferred_location(path)
+        value['preferred'] = ({'kind': preferred['kind'], 'fix': preferred['fix']}
+                              if preferred else None)
         result = {'content': [{'type': 'text', 'text': json.dumps(value, ensure_ascii=False)}]}
     else:
         return {'jsonrpc': '2.0', 'id': identity, 'error': {'code': -32601, 'message': '未知的只读位置查询'}}

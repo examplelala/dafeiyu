@@ -1,0 +1,9 @@
+.notification-wrapper{position:relative}
+#notifications-panel{right:0;width:min(390px,calc(100vw - 32px));max-height:min(640px,calc(100dvh - 88px));overflow:auto;z-index:60}
+#notifications-list{display:grid;gap:10px;margin:12px 0}
+.notification-item{padding:12px;border:1px solid var(--border,#e5e7eb);border-radius:10px;background:var(--panel,#fff)}
+.notification-item h3{font-size:13px;margin:0 0 6px}
+.notification-item p{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;line-height:1.65;margin:0 0 8px;max-height:200px;overflow:auto}
+.notification-item small{display:block;color:var(--muted,#718096);font-size:11px;line-height:1.6}
+.notification-item button{margin-top:8px}
+@media(max-width:760px){#notifications-panel{position:fixed;top:64px;right:16px}.notification-item button,#notifications-close{min-height:44px}}

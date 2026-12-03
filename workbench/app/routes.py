@@ -84,6 +84,13 @@ def capability_context(server):
 
 
 def get(handler, path):
+    if path == '/api/notifications':
+        from .notifications import recent_notifications
+        return handler.reply(200, recent_notifications(handler.server.store), headers={'Cache-Control': 'no-store'})
+    if path == '/api/assistant/tools':
+        from .assistant_tools import schemas
+        return handler.reply(200, schemas(handler.server.application))
+
     if path == '/api/agents/hakimi/windows' or path.startswith('/api/agents/hakimi/windows/'):
         from .local_window_routes import handle
         return handle(handler, path, agent_id='hakimi',prefix='/api/agents/hakimi/windows')
@@ -151,7 +158,7 @@ def get(handler, path):
         # Agent chats use the same owner login as the rest of the workbench.
         parts = path[len('/api/agents'):].strip('/').split('/')
         if not parts or parts == ['']:
-            return handler.reply(200, {'agents': agent_chat.list_agents(hide_bailong=handler.server.local_windows().enabled), 'features': {'local_windows': handler.server.local_windows().enabled, 'local_window_agents': list(handler.server.local_windows().assistants) if handler.server.local_windows().enabled else []}})
+            return handler.reply(200, {'agents': agent_chat.list_agents(hide_bailong=handler.server.local_windows().enabled), 'features': {'local_windows': handler.server.local_windows().enabled, 'local_window_agents': ['daxiaojie'] if handler.server.local_windows().enabled else []}})
         try:
             if len(parts) == 2 and parts[1] == 'avatar':
                 info = agent_chat.agent(parts[0])
@@ -323,9 +330,9 @@ def get(handler, path):
              "/tank.js": ("tank.js", "application/javascript; charset=utf-8"),
              "/fish": ("index.html", "text/html; charset=utf-8"),
              "/fish-markdown.js": ("fish-markdown.js", "application/javascript; charset=utf-8"),
-             "/fish.js": ("fish.js", "application/javascript; charset=utf-8"),
+             "/notifications.js": ("notifications.js", "application/javascript; charset=utf-8"),
+             "/notifications.css": ("notifications.css", "text/css; charset=utf-8"),
              "/fish.css": ("fish.css", "text/css; charset=utf-8"),
-             "/fish-entry.js": ("fish-entry.js", "application/javascript; charset=utf-8"),
              "/local-windows.js": ("local-windows.js", "application/javascript; charset=utf-8"),
              "/local-windows.css": ("local-windows.css", "text/css; charset=utf-8"),
              "/agent-chat.js": ("agent-chat.js", "application/javascript; charset=utf-8"),
@@ -335,7 +342,7 @@ def get(handler, path):
     if path not in files:
         return handler.reply(404, {"error": "页面不存在"})
     name, content_type = files[path]
-    if name in ("index.html","fish.html","tank.html"):
+    if name in ("index.html","tank.html"):
         body = (BASE / 'static' / name).read_text(encoding='utf-8')
         body = version_links(body, BASE / 'static')
         body = body.replace("{{TOKEN}}", handler.server.token).replace("{{HEADER}}", "X-Reminder-Token")
@@ -344,6 +351,14 @@ def get(handler, path):
 
 
 def post(handler, path, body):
+    if path == '/api/research/create':
+        return handler.reply(201, {'task': handler.server.application.create_research(body, InvocationContext('web'))})
+    if path == '/api/assistant/tools/invoke':
+        from .assistant_tools import invoke
+        return handler.reply(200, invoke(handler.server.application, body))
+    if path == '/api/fish/chat':
+        return handler.reply(410, {'error': '小鱼对话已关闭，请使用大小姐。', 'code': 'fish_chat_retired'})
+
     if path == '/api/agents/hakimi/windows' or path.startswith('/api/agents/hakimi/windows/'):
         from .local_window_routes import handle
         return handle(handler, path, body, agent_id='hakimi',prefix='/api/agents/hakimi/windows')

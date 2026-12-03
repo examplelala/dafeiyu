@@ -14,7 +14,7 @@ from . import cadence
 
 MAX_PER_RUN = 2
 MIN_LEAD = dt.timedelta(minutes=5)
-FIELDS = {"kind", "at", "title", "text", "question", "sources", "item_id"}
+FIELDS = {"kind", "at", "title", "text", "question", "sources", "item_id", "deliver_at", "deadline"}
 
 
 def _title_key(value):
@@ -47,8 +47,8 @@ def _one(raw, config, stamp):
     if set(raw) - FIELDS:
         raise ValueError("后续安排包含未知字段")
     kind = raw.get("kind")
-    if kind not in ("remind", "search"):
-        raise ValueError("kind 只能是 remind 或 search")
+    if kind not in ("remind", "search", "research"):
+        raise ValueError("kind 只能是 remind、search 或 research")
     title = raw.get("title")
     if not isinstance(title, str) or not 1 <= len(title.strip()) <= 300:
         raise ValueError("标题长度不合适")
@@ -60,6 +60,11 @@ def _one(raw, config, stamp):
     if not int(config["notify_start_hour"]) <= at.hour < int(config["notify_end_hour"]):
         raise ValueError("位于静默时段")
     item = {"kind": kind, "at": at.isoformat(timespec="seconds"), "title": title.strip()}
+    for field in ('deliver_at', 'deadline'):
+        if raw.get(field):
+            if kind != 'research':
+                raise ValueError('交付与跟进截止时间仅用于资料查询')
+            item[field] = parse_time(raw[field]).isoformat(timespec='seconds')
     if kind == "remind":
         text = raw.get("text")
         if not isinstance(text, str) or not 1 <= len(text.strip()) <= 600:
@@ -70,10 +75,17 @@ def _one(raw, config, stamp):
         if not isinstance(question, str) or not 1 <= len(question.strip()) <= 1000:
             raise ValueError("查询问题长度不合适")
         sources = raw.get("sources")
-        if not isinstance(sources, list) or not 1 <= len(sources) <= 5:
+        if kind == 'research' and sources is None:
+            sources = []
+        if not isinstance(sources, list) or len(sources) > 5 or (kind == 'search' and not sources):
             raise ValueError("需要 1–5 个来源链接")
         clean = []
         for url in sources:
+            if kind == 'research':
+                if not isinstance(url, str) or not url.strip() or len(url) > 2000:
+                    raise ValueError('资料路径或链接格式错误')
+                clean.append(url.strip())
+                continue
             parsed = urlsplit(url if isinstance(url, str) else "")
             if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username or parsed.password:
                 raise ValueError("来源必须是公开 HTTP/HTTPS 链接")
@@ -117,6 +129,10 @@ def request_for(item):
         return {"title": item["title"], "action": "notify", "text": item["text"],
                 "execute_at": item["at"], "notify": True, "max_attempts": 1,
                 "item_id": item.get("item_id"), "request_key": key}
+    if item['kind'] == 'research':
+        return {'title': item['title'], 'question': item['question'], 'sources': item['sources'],
+                'execute_at': item['at'], 'item_id': item.get('item_id', ''), 'request_key': key,
+                **{field:item[field] for field in ('deliver_at','deadline') if field in item}}
     return {"title": item["title"], "action": "query", "question": item["question"],
             "sources": item["sources"], "execute_at": item["at"], "notify": True,
             "max_attempts": 2, "item_id": item.get("item_id"), "request_key": key}
@@ -144,6 +160,19 @@ def create(service, items, config, stamp, limit=MAX_PER_RUN, candidates=None):
     created = []
     for item in accepted:
         try:
+            if item['kind'] == 'research':
+                from .autocontinue import AutoContinue
+                from .research import create as create_research
+                manager = AutoContinue(service.store)
+                if item.get('item_id'):
+                    with service.store.connect() as db:
+                        previous = db.execute("SELECT id FROM auto_tasks WHERE task_kind='research' AND research_item_id=? AND status IN ('running','waiting_user') LIMIT 1", (item['item_id'],)).fetchone()
+                    if previous:
+                        skipped.append({'at': item['at'], 'reason': '该事项已有资料查询在跟进'})
+                        continue
+                task = create_research(manager, request_for(item))
+                created.append({'task_id': task['id'], 'kind': 'research', 'at': item['at'], 'title': item['title'], 'status': task['status']})
+                continue
             action = "notify" if item["kind"] == "remind" else "query"
             if action == "notify" and item.get("item_id"):
                 with service.repository.store.connect() as db:

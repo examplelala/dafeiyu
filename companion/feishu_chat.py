@@ -217,10 +217,9 @@ class FeishuChatBridge(threading.Thread):
                         result = {'text': '你的回复已保存在这张卡片的记录里。独立问答暂时不可用，请稍后引用卡片重试；这条消息没有进入日常聊天。'}
                     else:
                         result = self.isolated_chat(route, text, mid)
-                elif route and category(route) == 'proactive':
-                    result = self.pet.chat('我在回复你之前的碎碎念：\n' + route['text'] + '\n\n我的回复：\n' + text)
                 else:
-                    result = self.pet.chat(text)
+                    metadata = {'kind': 'feedback', 'isolated': True}
+                    result = {'text': '小鱼现在只负责通知。日常聊天和交办请使用大小姐；处理某条通知时，请引用那条通知回复。'}
                 reply = result.get('text')
                 image = result.get('image')
                 if metadata.get('kind') == 'direct' and self.recent_actions is not None:

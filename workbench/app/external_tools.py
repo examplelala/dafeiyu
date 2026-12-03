@@ -13,12 +13,14 @@ import subprocess
 
 import feishu
 from core import wsl as _wsl
+from app import food_tools
 from reminder_core import mcp_client as mcp
 
 STRING = {'type': 'string'}
 READ_ONLY = frozenset({
     'feishu_search_docs', 'feishu_read_doc', 'feishu_wiki', 'feishu_im_read',
     'feishu_bitable_read', 'read_job_tracker', 'read_mail', 'xhs_read',
+    'nearby_food', 'dianping_deals',
 })
 MAIL_SCRIPT = os.environ.get(
     'REMINDER_MAIL_SCRIPT', '$HOME/.codex/skills/netease-mail/scripts/mail.py')
@@ -571,6 +573,7 @@ def tools():
           'query': STRING, 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 20},
           'include_body': {'type': 'boolean'}},
          [], _read_mail),
+        *food_tools.tools(),
         ('xhs_read',
          '读小红书：search 搜索、feed 读笔记详情、feeds 首页、user 他人主页、mine 我的主页、notifications 通知、unread 未读数、login 登录状态。互动和发布前先用它拿 feed_id 与 xsec_token。',
          {'operation': {'type': 'string',

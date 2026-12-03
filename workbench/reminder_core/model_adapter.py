@@ -39,8 +39,9 @@ PLAN_SCHEMA = {
         "followups": {"type": "array", "maxItems": 6, "items": {
             "type": "object", "additionalProperties": False,
             "properties": {
-                "kind": {"type": "string", "enum": ["remind", "search"]},
+                "kind": {"type": "string", "enum": ["remind", "search", "research"]},
                 "at": {"type": "string"}, "title": {"type": "string"},
+                "deliver_at": {"type": "string"}, "deadline": {"type": "string"},
                 "text": {"type": "string"}, "question": {"type": "string"},
                 "sources": {"type": "array", "maxItems": 5, "items": {"type": "string"}},
                 "item_id": {"type": "string"}},

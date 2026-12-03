@@ -61,6 +61,21 @@ class LocationTests(unittest.TestCase):
         self.assertTrue(self.locations.status()['usable'])
         self.assertFalse(computer.status()['usable'])
 
+    def test_preferred_location_uses_phone_then_computer_then_none(self):
+        from core.location import preferred_location
+        path=self.store.path
+        self.assertIsNone(preferred_location(path,self.time))
+        self.locations.enable(PHONE);self.locations.report(fix())
+        self.time+=dt.timedelta(hours=1)
+        computer=LocationRepository(self.store,lambda:self.time,kind='computer')
+        computer.enable(OTHER);computer.report(fix(device_id=OTHER,source='amap-computer',latitude=29.5,
+                                                    observed_at=self.time.isoformat()))
+        self.assertEqual(preferred_location(path,self.time)['kind'],'phone')
+        later=STAMP+dt.timedelta(hours=6,seconds=1)
+        self.assertEqual(preferred_location(path,later)['kind'],'computer')
+        self.assertEqual(preferred_location(path,later)['fix']['latitude'],29.5)
+        self.assertIsNone(preferred_location(path,STAMP+dt.timedelta(hours=7,seconds=2)))
+
     def test_time_precision_and_coordinate_validation(self):
         self.locations.enable(PHONE)
         for change in [{'accuracy_m':1001},{'accuracy_m':None},{'accuracy_m':0},{'accuracy_m':float('nan')},

@@ -47,6 +47,25 @@ class LocalWindowTests(unittest.TestCase):
     def final(self,w,turn,text='final'):
         self.service.receive({'type':'turn_result','session_key':w['session_key'],'reply_ctx':turn,'status':'completed','final_text':text,'boot_id':'boot'})
         self.service.bridge.sessions[w['session_key']]['busy']=False
+    def test_stable_notification_window_identity_never_creates_a_second_session(self):
+        identity='f'*32
+        first=self.service.create('通知后续',identity=identity)
+        second=self.service.create('通知后续',identity=identity)
+        self.assertEqual(first['window']['id'],second['window']['id'])
+        self.assertEqual(len(self.service.bridge.sessions),1)
+        self.assertEqual(len(self.service.listing()['windows']),1)
+        self.service.archive(identity)
+        with self.assertRaises(WindowConflict):self.service.create('通知后续',identity=identity)
+
+    def test_ambiguous_notification_window_creation_reuses_the_original_record(self):
+        identity='e'*32
+        original=self.service.bridge.rest
+        self.service.bridge.rest=Mock(side_effect=BridgeUnavailable('timeout'))
+        with self.assertRaises(BridgeUnavailable):self.service.create('通知后续',identity=identity)
+        self.service.bridge.rest=original
+        self.assertEqual(self.service.create('通知后续',identity=identity)['window']['id'],identity)
+        self.assertEqual(len(self.service.listing()['windows']),1)
+
     def test_three_parallel_windows_route_by_key_and_keep_independent_history(self):
         ws=[self.window() for _ in range(3)];turns=[self.submit(w,'task '+str(i)) for i,w in enumerate(ws)]
         self.assertEqual(len(set(w['session_key'] for w in ws)),3)
@@ -256,6 +275,19 @@ class LocalWindowHTTPTests(unittest.TestCase):
         self.service.enabled=False
         self.assertFalse(self.request('/api/local-windows')[1]['enabled'])
         self.assertEqual(self.request('/api/local-windows',{})[0],409)
-        agents=self.request('/api/agents')[1]['agents'];self.assertIn('bailong',[x['id'] for x in agents])
+        agents=self.request('/api/agents')[1]['agents'];self.assertNotIn('bailong',[x['id'] for x in agents]);self.assertIn('daxiaojie',[x['id'] for x in agents])
+
+    def test_history_route_pages_and_rejects_invalid_cursors(self):
+        window=LocalWindowTests.window(self)
+        for index in range(3):
+            turn=LocalWindowTests.submit(self,window,client=('%032x' % (index+1)));LocalWindowTests.final(self,window,turn)
+        path='/api/local-windows/'+window['id']+'/messages'
+        code,page=self.request(path+'?limit=2')
+        self.assertEqual(code,200);self.assertEqual(len(page['turns']),2);self.assertTrue(page['has_older'])
+        self.assertEqual(len(self.request(path+'?before='+str(page['before']))[1]['turns']),1)
+        query='?after='+str(page['cursor'])+'&start='+str(page['turns'][0]['position'])+'&revision='+page['revision']
+        self.assertTrue(self.request(path+query)[1]['unchanged'])
+        for query in ('?limit=0','?limit=101','?before=-1','?after=oops','?after=1&before=2','?revision=bad','?limit=2&limit=3'):
+            with self.subTest(query=query):self.assertEqual(self.request(path+query)[0],400)
 
 if __name__=='__main__':unittest.main()

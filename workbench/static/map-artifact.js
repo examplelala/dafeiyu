@@ -154,7 +154,18 @@ function filterRoutes(preferred){
  routeNotice(requested&&!found&&!model.route_notice?.includes('现有方案')?'当前目的地未取得可展示的'+names[requested]+'方案，已按预计用时展示现有方案。':'');
  showRoute(available.includes(preferred)?preferred:available[0]??0);
 }
-model.routes.forEach((route,index)=>{const button=node('button','route-option');button.type='button';button.dataset.routeId=route.id;button.dataset.mode=route.mode;button.style.setProperty('--route-color',routeColors[route.mode]||'#167565');const values=node('span','route-values');values.append(node('strong','',route.name),node('span','',[route.duration||'用时未返回',route.distance].filter(Boolean).join(' · ')));button.append(node('span','route-rank',index+1),values,node('span','route-chevron','›'));button.title=route.note||route.name;button.setAttribute('aria-label',[route.name,route.duration,route.distance].filter(Boolean).join('，'));button.setAttribute('aria-pressed',String(index===0));button.addEventListener('click',()=>showRoute(index));$('routes').append(button);routeButtons.push(button);});
+function routeHeading(route){
+ const paths={
+  driving:'M5 16V9l2-5h10l2 5v7H5Zm0-7h14M7 16v3m10-3v3M8 12h1m6 0h1',
+  transit:'M6 17V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v12H6Zm0-8h12M8 13h1m6 0h1M9 17l-2 4m8-4 2 4',
+  walking:'M13 5a2 2 0 1 0 0-4 2 2 0 0 0 0 4Zm-2 3 4 3 4 1M6 12l3-4h3l-2 7-4 6m4-6 4 2 2 5',
+  cycling:'M7 16a4 4 0 1 0-8 0 4 4 0 0 0 8 0Zm17 0a4 4 0 1 0-8 0 4 4 0 0 0 8 0ZM4 16l5-9 8 9H4Zm5-9h8l3 9M7 4h4m4 0h3l2 5',
+  straight:'M4 18 18 4M4 12v6h6m2-14h6v6'
+ };
+ const heading=node('strong'),icon=document.createElementNS('http://www.w3.org/2000/svg','svg'),path=document.createElementNS('http://www.w3.org/2000/svg','path');
+ icon.setAttribute('viewBox','-2 0 28 24');icon.setAttribute('class','route-mode-icon');icon.setAttribute('aria-hidden','true');path.setAttribute('d',paths[route.mode]||paths.straight);icon.append(path);heading.append(icon,document.createTextNode(route.name));return heading;
+}
+model.routes.forEach((route,index)=>{const button=node('button','route-option');button.type='button';button.dataset.routeId=route.id;button.dataset.mode=route.mode;button.style.setProperty('--route-color',routeColors[route.mode]||'#167565');const values=node('span','route-values');values.append(routeHeading(route),node('span','',[route.duration||'用时未返回',route.distance].filter(Boolean).join(' · ')));button.append(node('span','route-rank',index+1),values,node('span','route-chevron','›'));button.title=route.note||route.name;button.setAttribute('aria-label',[route.name,route.duration,route.distance].filter(Boolean).join('，'));button.setAttribute('aria-pressed',String(index===0));button.addEventListener('click',()=>showRoute(index));$('routes').append(button);routeButtons.push(button);});
 function routesForDay(day){const pairs=new Set(day.stops.slice(0,-1).map((s,i)=>s.point_id+'|'+day.stops[i+1].point_id));return model.routes.filter(r=>r.group===day.id||(!r.group&&pairs.has(r.origin_id+'|'+r.destination_id)));}
 function showDay(index){
  activeDay=index;const day=model.days[index];if(!day)return;[...$('day-tabs').children].forEach((button,i)=>button.setAttribute('aria-pressed',String(i===index)));
@@ -185,6 +196,12 @@ async function load(){
  try{
   const sdk=(async()=>{if(!window.AMapLoader)await new Promise((resolve,reject)=>{const script=node('script');script.src='https://webapi.amap.com/loader.js';script.onload=resolve;script.onerror=reject;document.head.append(script);});if(data.jsCode)window._AMapSecurityConfig={securityJsCode:data.jsCode};return window.AMapLoader.load({key:data.key,version:'2.0',plugins:['AMap.Scale']});})();
   const AMap=await Promise.race([sdk,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('地图加载超时')),18000);})]);if(current!==generation)return;
+  // The SDK exposes a scroll-sensor implementation alongside its iframe
+  // size monitor. Use that native implementation in our opaque-origin
+  // exhibit: about:blank child frames cannot share its sandboxed origin.
+  // This also keeps SDK cleanup functional without granting same-origin.
+  const dom=AMap.DomUtil;
+  if(dom&&typeof dom.watchSize2==='function')dom.watchSize=dom.watchSize2;
   if(map){try{map.destroy();}catch(error){if(error.name!=='SecurityError')throw error;}}
   // Some SDK versions throw while clearing an iframe resize listener in an
   // opaque origin. Replace the entire old container even after that cleanup

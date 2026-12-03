@@ -44,7 +44,7 @@
 .dax-capabilities-foot{flex:none;margin:0;padding:10px 20px 12px;border-top:1px solid var(--line);font-size:10px;line-height:1.7;color:var(--muted)}
 .dax-capabilities-message{font-size:13px;line-height:1.8;color:var(--muted);padding:22px 0}
 .dax-capabilities-message p{margin:0 0 12px}
-.chat-header-controls{display:contents}
+.chat-header-controls{display:flex;align-items:center;justify-content:flex-end;gap:8px;min-width:0;margin-left:auto}
 @media(min-width:1280px){
  html.chat-focus body.workbench-page[data-view=daxiaojie] #chat-header-controls{position:fixed;right:16px;top:16px;z-index:66;display:flex;flex-direction:column;align-items:stretch;gap:8px;width:40px}
  html.chat-focus body.workbench-page[data-view=daxiaojie] #chat-header-controls #chat-focus-toggle{position:static;order:0;margin:0}

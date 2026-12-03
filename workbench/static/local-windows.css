@@ -384,7 +384,7 @@ html:not(.chat-focus) body.workbench-page :is(#daxiaojie,#hakimi).has-window-tab
 html:not(.chat-focus) body.workbench-page :is(#daxiaojie,#hakimi).has-window-tabs :is(#local-windows,#hakimi-windows) .lw-layout{display:block;width:100%;margin:0;padding:0}
 html:not(.chat-focus) body.workbench-page :is(#fish,#inbox) .chat-conversation,
 html:not(.chat-focus) body.workbench-page :is(#daxiaojie,#hakimi).has-window-tabs .chat-conversation,
-html:not(.chat-focus) body.workbench-page :is(#daxiaojie,#hakimi).has-window-tabs :is(#local-windows,#hakimi-windows) .lw-pane{position:relative;inset:auto;width:var(--normal-chat-width);height:var(--normal-chat-height);min-height:min(420px,var(--normal-chat-height));margin-inline:0;border:1px solid var(--line);border-radius:var(--panel-radius);padding-bottom:14px}
+html:not(.chat-focus) body.workbench-page :is(#daxiaojie,#hakimi).has-window-tabs :is(#local-windows,#hakimi-windows) .lw-pane{position:relative;inset:auto;width:var(--normal-chat-width);height:calc(var(--normal-chat-height) - var(--lw-title-height,0px));min-height:min(420px,calc(var(--normal-chat-height) - var(--lw-title-height,0px)));margin-inline:0;border:1px solid var(--line);border-radius:var(--panel-radius);padding-bottom:14px}
 html:not(.chat-focus) body.workbench-page :is(#fish,#inbox,:is(#daxiaojie,#hakimi)) .chat-messages{padding:24px;min-height:0;max-height:none;scrollbar-gutter:stable}
 html:not(.chat-focus) body.workbench-page :is(#fish,#inbox,:is(#daxiaojie,#hakimi)) :is(#fish-chat-form,.agent-composer),
 html:not(.chat-focus) body.workbench-page :is(#daxiaojie,#hakimi).has-window-tabs :is(#local-windows,#hakimi-windows) .lw-composer{margin:0 18px;flex-shrink:0}
@@ -506,3 +506,77 @@ html .workbench-page :is(#daxiaojie,#hakimi).has-window-tabs.window-list-open .d
 
 /* Shared header controls belong to the visible assistant only. */
 body:not([data-view="hakimi"]) [data-window-agent="hakimi"],body:not([data-view="daxiaojie"]) [data-window-agent="daxiaojie"]{display:none!important}
+
+/* Older history shares the existing reading column and button palette. */
+.lw-load-older{display:block;margin:0 auto 18px;padding:7px 14px;font:inherit;font-size:12px;color:var(--muted);background:transparent;border:1px solid var(--line);border-radius:8px;cursor:pointer}
+.lw-load-older:disabled{cursor:wait;opacity:.65}
+
+/* Quiet depth; keep shared reading geometry and user-selected theme colors. */
+body.workbench-page #daxiaojie{
+ --chat-shadow:0 8px 28px color-mix(in srgb,var(--ink) 5%,transparent);
+ --chat-edge:color-mix(in srgb,var(--accent) 13%,var(--line));
+}
+body.workbench-page #daxiaojie :is(.lw-list-section,.lw-drawer-title,.lw-top,.lw-list-heading){
+ cursor:default;user-select:none;-webkit-user-select:none;caret-color:transparent;
+}
+body.workbench-page #daxiaojie.has-window-tabs .dax-window-rail.lw-drawer{
+ cursor:default;caret-color:transparent;
+ background:linear-gradient(165deg,var(--surface),color-mix(in srgb,var(--accent-tint) 42%,var(--surface)));
+ box-shadow:0 4px 18px color-mix(in srgb,var(--ink) 3%,transparent),inset 0 1px 0 #ffffffb3;
+}
+body.workbench-page #daxiaojie.has-window-tabs .dax-window-rail.lw-drawer .lw-tab:not(.lw-main-tab){transition:background-color .16s,border-color .16s,box-shadow .16s}
+body.workbench-page #daxiaojie.has-window-tabs .dax-window-rail.lw-drawer .lw-tab.selected:not(.lw-main-tab){
+ background:linear-gradient(125deg,var(--accent-soft),var(--accent-tint));
+ border-color:color-mix(in srgb,var(--accent) 18%,var(--line));
+ box-shadow:inset 0 1px 0 #ffffffa3,0 2px 5px color-mix(in srgb,var(--accent) 5%,transparent);
+}
+body.workbench-page #daxiaojie :is(.chat-conversation,.lw-pane){box-shadow:var(--chat-shadow)}
+body.workbench-page #daxiaojie .chat-messages{
+ background:linear-gradient(180deg,color-mix(in srgb,var(--accent-tint) 36%,var(--surface)),var(--surface) 180px);
+ scrollbar-color:color-mix(in srgb,var(--accent) 22%,var(--line)) transparent;
+}
+body.workbench-page #daxiaojie .agent-msg .agent-text{
+ border-color:color-mix(in srgb,var(--line) 88%,var(--surface));border-radius:16px;
+ box-shadow:0 2px 7px color-mix(in srgb,var(--ink) 3%,transparent);
+}
+body.workbench-page #daxiaojie .agent-msg.user .agent-text{
+ border:1px solid color-mix(in srgb,var(--accent) 11%,transparent);
+ background:linear-gradient(145deg,var(--agent-user-bubble,var(--accent-soft)),color-mix(in srgb,var(--agent-user-bubble,var(--accent-soft)) 80%,var(--surface)));
+ border-radius:16px 6px 16px 16px;box-shadow:inset 0 1px 0 #ffffff75;
+}
+body.workbench-page #daxiaojie .agent-msg-content>small{letter-spacing:.02em}
+body.workbench-page #daxiaojie .markdown-body :is(h1,h2,h3,h4){font-weight:600;letter-spacing:.01em;text-wrap:pretty}
+body.workbench-page #daxiaojie .markdown-body pre{
+ border:1px solid var(--line);border-radius:11px;
+ background:color-mix(in srgb,var(--accent-tint) 55%,var(--surface));box-shadow:inset 0 1px 0 #ffffffb3;
+}
+body.workbench-page #daxiaojie .markdown-body blockquote{
+ border-left-color:color-mix(in srgb,var(--accent) 42%,var(--line));
+ background:color-mix(in srgb,var(--accent-tint) 60%,var(--surface));border-radius:0 8px 8px 0;
+}
+body.workbench-page #daxiaojie .markdown-body th{background:var(--accent-tint);font-weight:600}
+body.workbench-page #daxiaojie .markdown-body tbody tr:nth-child(even){background:color-mix(in srgb,var(--accent-tint) 35%,var(--surface))}
+body.workbench-page #daxiaojie .agent-reply-footer{color:var(--muted);font-style:normal;border-top-color:color-mix(in srgb,var(--line) 70%,transparent)}
+body.workbench-page #daxiaojie :is(.agent-card,.lw-progress){border-color:var(--chat-edge);box-shadow:0 2px 8px color-mix(in srgb,var(--ink) 3%,transparent)}
+body.workbench-page #daxiaojie .agent-composer{
+ background:linear-gradient(155deg,var(--surface) 50%,color-mix(in srgb,var(--accent-tint) 55%,var(--surface)));
+ border-color:var(--chat-edge);box-shadow:0 4px 18px color-mix(in srgb,var(--ink) 6%,transparent),inset 0 1px 0 #ffffffd9;
+ transition:border-color .16s,box-shadow .16s;
+}
+body.workbench-page #daxiaojie .agent-composer:focus-within{
+ border-color:color-mix(in srgb,var(--accent) 55%,var(--line));
+ box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 9%,transparent),0 6px 22px color-mix(in srgb,var(--ink) 7%,transparent);
+}
+body.workbench-page #daxiaojie .agent-composer textarea{caret-color:var(--accent);cursor:text}
+body.workbench-page #daxiaojie .agent-composer textarea::placeholder{color:color-mix(in srgb,var(--muted) 80%,var(--surface));opacity:1}
+body.workbench-page #daxiaojie .agent-composer [type=submit]:not(:disabled){
+ background:linear-gradient(145deg,var(--accent),var(--accent-strong));border-color:transparent;
+ box-shadow:0 3px 8px color-mix(in srgb,var(--accent) 20%,transparent);transition:box-shadow .16s,filter .16s;
+}
+body.workbench-page #daxiaojie .agent-composer [type=submit]:hover:not(:disabled){filter:brightness(1.05);box-shadow:0 4px 12px color-mix(in srgb,var(--accent) 26%,transparent)}
+body.workbench-page #daxiaojie .agent-composer [type=submit]:active:not(:disabled){filter:brightness(.96);box-shadow:0 1px 3px color-mix(in srgb,var(--accent) 15%,transparent)}
+body.workbench-page #daxiaojie :is(.lw-latest,.latest-message){
+ background:color-mix(in srgb,var(--surface) 94%,transparent);backdrop-filter:blur(10px);
+ box-shadow:0 4px 16px color-mix(in srgb,var(--ink) 9%,transparent);border-color:var(--chat-edge);
+}
+@media(prefers-reduced-motion:reduce){body.workbench-page #daxiaojie :is(.lw-tab,.agent-composer,.agent-composer [type=submit]){transition:none}}

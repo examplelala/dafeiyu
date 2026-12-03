@@ -1,6 +1,7 @@
 import json,os,subprocess,tempfile,unittest
 from pathlib import Path
 SCRIPT=Path(__file__).resolve().parents[1]/'tools/antigravity_cli.sh'
+@unittest.skipIf(os.name == 'nt', 'WSL shell launcher is tested in the WSL runtime')
 class AntigravityLauncherTests(unittest.TestCase):
     def test_service_without_shell_proxy_resolves_gateway_and_preserves_args(self):
         with tempfile.TemporaryDirectory() as folder:

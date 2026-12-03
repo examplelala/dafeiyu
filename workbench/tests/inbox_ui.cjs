@@ -25,6 +25,7 @@ const state={settings:{enabled:false,model:'fixture'},items:[],reminders:[],runs
      return json({sent:true,message});
     }
     assert.equal(request.method(),'GET');
+    if(p==='/api/notifications')return json({notifications:[{id:'n',title:'任务完成',text:'<script>window.noticeInjected=true</script>',created_at:'2026-12-02T09:00:00+08:00',deliveries:[{channel:'feishu',status:'unknown'}],destination:{}}]});
     if(p==='/api/agents')return json({agents:[{id:'inbox',name:'文本箱',text_only:true,avatar_url:'/inbox-avatar.png'}]});
     if(p==='/api/agents/inbox/state')return json({name:'文本箱',text_only:true,available:true,sessions:[],active:'',open_url:'https://applink.feishu.cn/client/chat/open?openChatId=oc_fixture'});
     if(p==='/api/agents/inbox/messages'){
@@ -44,10 +45,20 @@ const state={settings:{enabled:false,model:'fixture'},items:[],reminders:[],runs
    });
    await page.goto(origin+'/?view=inbox');
    await page.locator('#inbox .agent-msg').first().waitFor();
-   assert(await page.locator('.section-link[data-view=inbox]').isVisible());
+   assert(await page.locator('.nav[data-view=inbox]').isVisible());
    assert(await page.locator('#inbox .agent-composer').isVisible());
+   assert.equal(await page.locator('.section-link[data-view=fish],.section-link[data-view=bailong],.section-link[data-view=hakimi],.section-link[data-view=inbox]').count(),0);
+   assert.equal(await page.locator('#fish').count(),0);
+   await page.locator('#notifications-toggle').click();
+   await page.locator('.notification-item').waitFor();
+   assert((await page.locator('.notification-item').textContent()).includes('飞书：待核对'));
+   assert.equal(await page.evaluate(()=>window.noticeInjected),undefined);
+   assert(await page.locator('#notifications-panel').evaluate(n=>n.getBoundingClientRect().right<=innerWidth));
+   await page.keyboard.press('Escape');assert(await page.locator('#notifications-panel').isHidden());
+
    assert(await page.locator('#inbox [data-attach]').isHidden());
-   await page.waitForFunction(()=>document.querySelector('.section-link[data-view=inbox] .agent-nav-avatar img')?.naturalWidth>=240);
+   assert.equal(await page.locator('.nav[data-view=inbox] img,#inbox .agent-avatar,#inbox .agent-message-avatar').count(),0);
+   assert.equal(await page.locator('.nav[data-view=inbox] [data-icon=clipboard-check]').count(),1);
    assert(await page.locator('#inbox .agent-aside').isHidden());
    assert.equal(await page.locator('[data-new-session-quick]:visible,[data-sessions-open]:visible,[data-stop]:visible').count(),0);
    const rendered=page.locator('#inbox [data-message-id=om_long] .agent-text');
@@ -79,7 +90,7 @@ const state={settings:{enabled:false,model:'fixture'},items:[],reminders:[],runs
    const output=path.resolve(__dirname,'../worker-state/inbox-ui');fs.mkdirSync(output,{recursive:true});
    await page.screenshot({path:path.join(output,'inbox-'+width+'.png')});
    const box=await page.locator('#inbox .agent-composer').boundingBox();assert(box.y+box.height<=844);
-   reports.push({width,markdownRendered:true,originalCopied:true,webSend:true,failedDraftPreserved:true,avatar:true,automaticSync:true,aiRequests:0});await page.close();
+   reports.push({width,markdownRendered:true,originalCopied:true,webSend:true,failedDraftPreserved:true,avatarFree:true,automaticSync:true,aiRequests:0});await page.close();
   }
   console.log(JSON.stringify(reports));
  }finally{await browser.close();}

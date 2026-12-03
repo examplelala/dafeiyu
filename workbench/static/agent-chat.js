@@ -127,7 +127,8 @@ function buildView(root,info){
   const $=s=>root.querySelector(s);
   $('.agent-composer textarea').title='Enter 发送 · Shift + Enter 换行 · / 开头是命令（如 /new、/list）';
   $('h2').textContent=info.name;$('.eyebrow').textContent=persona.role;
-  $('.agent-avatar').replaceWith(avatar(info,'agent-avatar',48));
+  if(info.text_only)$('.agent-avatar').remove();
+  else $('.agent-avatar').replaceWith(avatar(info,'agent-avatar',48));
   if(info.text_only){
     root.classList.add('text-inbox-view');
     for(const selector of ['.agent-aside','[data-sessions-toggle]','[data-sessions-open]','[data-new-session-quick]','[data-attach]'])$(selector).hidden=true;
@@ -196,7 +197,7 @@ function renderRow(view,row,{body:customBody,complete=false,copy=true}={}){
   const user=row.sender==='user';
   const node=el('article','agent-msg'+(user?' user':'')+(row.parent&&!user?' reply':''));
   const who=user?'你':view.info.name;
-  if(!user)node.append(avatar(view.info,'agent-message-avatar',34));
+  if(!user&&!view.info.text_only)node.append(avatar(view.info,'agent-message-avatar',34));
   const content=el('div','agent-msg-content');content.append(el('small',null,who+(row.time?' · '+row.time:'')+(row.delivery?' · '+row.delivery:'')));
   let footerTarget=null;
   if(customBody){content.append(customBody);footerTarget=content;}
@@ -622,7 +623,7 @@ async function boot(){
   if(document.body.dataset.view==='bailong'&&!known.has('bailong'))window.Workbench?.show('daxiaojie');
   document.querySelectorAll('[data-agent-nav]').forEach(button=>{
     const info=known.get(button.dataset.view);button.hidden=!info;
-    if(info){const icon=button.querySelector('[data-icon]');if(icon)icon.replaceWith(avatar(info,'agent-nav-avatar',20));}
+    if(info&&!info.text_only){const icon=button.querySelector('[data-icon]');if(icon)icon.replaceWith(avatar(info,'agent-nav-avatar',20));}
   });
   for(const root of sections){const info=known.get(root.dataset.agent);if(info)init(root,info);}
   window.WorkbenchChatFocus?.refresh();

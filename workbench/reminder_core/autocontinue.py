@@ -28,6 +28,8 @@ DEFAULT_ROUNDS = 5
 
 
 def turn_prompt(task):
+    from .research import is_research, instructions
+    research_prompt = instructions(task) if is_research(task) else ''
     if task.get('judge_enabled'):
         directive = task.get('judge_next_prompt') or '按照原始目标完成第一轮工作，交付实际产物、验证证据、未解决的问题。'
         prompt = (task['prompt'] + '\n\n[执行者本轮要求]\n'
@@ -39,7 +41,7 @@ def turn_prompt(task):
                   '\n\n[评判者给执行者的本轮指令]\n' + directive)
         if task.get('user_feedback'):
             prompt += '\n\n[用户最新原话，优先于模型建议]\n' + json.dumps(task['user_feedback'], ensure_ascii=False)
-        return prompt
+        return prompt + research_prompt
     prompt = task["continuation"] if task["initialized"] else task["prompt"]
     if task["initialized"] and task["rounds"] == 1:
         prompt = task["prompt"]
@@ -146,6 +148,8 @@ class AutoContinue:
                 SELECT 'auto:'||id,'claude-code',task_id,status,json_object('text',result),error,cost_usd,started_at,finished_at FROM auto_turns''')
             from .agent_judge import initialize
             initialize(db)
+            from .research import initialize as initialize_research
+            initialize_research(db)
 
     def get(self, task_id):
         with self.store.connect() as db:
@@ -182,7 +186,13 @@ class AutoContinue:
                      for row in db.execute('''SELECT * FROM auto_turns WHERE task_id=?
                          ORDER BY started_at DESC,rowid DESC LIMIT 100''', (task_id,))]
         from .agent_judge import task_review_detail
-        return {'task': task, 'turns': turns, **task_review_detail(self.store, task_id)}
+        result = {'task': task, 'turns': turns, **task_review_detail(self.store, task_id)}
+        if task.get('task_kind') == 'research':
+            with self.store.connect() as db:
+                result['research_deliveries'] = [dict(r) for r in db.execute('''SELECT d.channel,d.status,d.available_at,d.receipt,d.error
+                    FROM message_intents m JOIN message_deliveries d ON d.message_id=m.id
+                    WHERE m.task_id=? AND m.source='research-report' ORDER BY d.channel''', (task_id,))]
+        return result
 
     def update(self, task_id, **fields):
         allowed = {"initialized", "status", "rounds", "failures", "next_at", "worker_pid", "child_pid", "last_result", "error", "active_model"}
@@ -193,7 +203,7 @@ class AutoContinue:
             db.execute("UPDATE auto_tasks SET " + ",".join(k + "=?" for k in fields) + " WHERE id=?",
                        (*fields.values(), task_id))
 
-    def create(self, body, invocation=None):
+    def create(self, body, invocation=None, *, research=None):
         allowed = {"title", "prompt", "cwd", "continuation", "session_id", "max_rounds", "interval_seconds", "budget_usd",
                    'judge_enabled', 'judge_model', 'judge_budget_usd', 'judge_prompt', 'judge_context_paths'}
         if not isinstance(body, dict) or not body.keys() <= allowed:
@@ -240,6 +250,12 @@ class AutoContinue:
         task_id, stamp = str(uuid.uuid4()), now()
         with self.store.connect() as db:
             db.execute('BEGIN IMMEDIATE')
+            if research:
+                previous = db.execute('SELECT * FROM auto_tasks WHERE research_request_key=?', (research['research_request_key'],)).fetchone()
+                if previous:
+                    if previous['research_request_hash'] != research['research_request_hash']:
+                        raise ValueError('同一 request_key 对应了不同的资料查询')
+                    return dict(previous)
             # One controller per session; concurrent writers corrupt continuity.
             if db.execute("SELECT 1 FROM auto_tasks WHERE session_id=?", (session,)).fetchone():
                 raise ValueError("该会话已有自动续跑任务，请使用原任务")
@@ -252,6 +268,13 @@ class AutoContinue:
                     (invocation.conversation_id, invocation.request_id, invocation.source, task_id))
             db.execute('UPDATE auto_tasks SET judge_enabled=?,judge_model=?,judge_budget_usd=?,judge_prompt=?,judge_context_paths=? WHERE id=?',
                        (int(judge_enabled), judge_model, judge_budget, judge_prompt, judge_paths, task_id))
+            if research:
+                report_file = '资料报告-' + task_id[:8] + '.md'
+                fields = dict(research, task_kind='research', research_report_file=report_file,
+                              status='running', next_at=research['research_start_at'],
+                              judge_context_paths=json.dumps([report_file], ensure_ascii=False))
+                db.execute('UPDATE auto_tasks SET ' + ','.join(key + '=?' for key in fields) + ' WHERE id=?',
+                           (*fields.values(), task_id))
         return self.get(task_id)
 
     def configure(self, task_id, body):
@@ -293,6 +316,14 @@ class AutoContinue:
             if row is None:
                 raise ValueError("自动续跑任务不存在")
             task = dict(row)
+            from .research import is_research, expire_in
+            if is_research(task) and task['research_report_id']:
+                raise ValueError('资料已交付，不能重复启动；需要补充资料请新建查询')
+            if expire_in(db, task, now()):
+                return self._row(db, task_id)
+            if is_research(task) and task['status'] == 'paused' and rounds is None and task['rounds'] < task['max_rounds']:
+                db.execute("UPDATE auto_tasks SET status='running',next_at=NULL,finish_reason='',error='',judge_revision=judge_revision+1,judge_state=CASE WHEN judge_state IN ('error','reviewing') THEN 'pending' ELSE judge_state END,updated_at=? WHERE id=?", (now(), task_id))
+                return self._row(db, task_id)
             if task["status"] != "running":
                 if task['judge_enabled'] and task['judge_question_id']:
                     question = db.execute('SELECT state FROM agent_questions WHERE id=?', (task['judge_question_id'],)).fetchone()
@@ -317,6 +348,7 @@ class AutoContinue:
         with self.store.connect() as db:
             db.execute("UPDATE auto_tasks SET status='paused',next_at=NULL,finish_reason='user_stopped',judge_revision=judge_revision+1,judge_state=CASE WHEN judge_state='reviewing' THEN 'pending' ELSE judge_state END,updated_at=? WHERE id=?", (now(), task_id))
             db.execute("UPDATE runtime_runs SET cancel_requested_at=? WHERE task_id=? AND status='running'", (now(), task_id))
+            db.execute("UPDATE message_deliveries SET status='cancelled',updated_at=? WHERE status IN ('pending','retry') AND message_id IN (SELECT id FROM message_intents WHERE task_id=? AND source='research-report')", (now(), task_id))
         return self.get(task_id)
 
     @staticmethod
@@ -335,6 +367,12 @@ class AutoContinue:
             db.execute("BEGIN IMMEDIATE")
             task = db.execute("SELECT * FROM auto_tasks WHERE id=? AND status='running'", (task_id,)).fetchone()
             if task is None:
+                return None
+            from .research import is_research, expire_in
+            current = dict(task)
+            if expire_in(db, current, now()):
+                return None
+            if is_research(current) and task['next_at'] and parse_time(task['next_at']) > dt.datetime.now(TZ):
                 return None
             if task['rounds'] >= task['max_rounds']:
                 return None
@@ -406,6 +444,13 @@ def claude_command(task, cli):
             "--settings", json.dumps({"env": {"ANTHROPIC_MODEL": selected,
                 "ANTHROPIC_DEFAULT_SONNET_MODEL": selected, "ANTHROPIC_DEFAULT_OPUS_MODEL": selected,
                 "ANTHROPIC_DEFAULT_HAIKU_MODEL": selected, "CLAUDE_CODE_SUBAGENT_MODEL": selected}})]
+    if task.get('task_kind') == 'research':
+        # Keep the user's configured browser/app MCP tools and add only read-only
+        # workbench context. Ordinary AI tasks retain their existing isolation.
+        argv.remove('--strict-mcp-config')
+        position = argv.index('--mcp-config') + 1
+        argv[position] = json.dumps({'mcpServers': {'dafeiyu-research': {
+            'command': sys.executable, 'args': [str(BASE / 'research_context_mcp.py')]}}})
     # Zero is an explicit opt-out. Passing '--max-budget-usd 0' would instead
     # stop immediately, so omit the CLI flag entirely for uncapped tasks.
     if task["budget_usd"] > 0:
@@ -587,6 +632,16 @@ def run_loop(manager, task_id, executor=None, reviewer=None):
                     task = manager.get(task_id)
                     if task["status"] != "running":
                         return
+                    from .research import is_research, expire_in
+                    if is_research(task):
+                        with manager.store.connect() as db:
+                            db.execute('BEGIN IMMEDIATE')
+                            current = dict(db.execute('SELECT * FROM auto_tasks WHERE id=?', (task_id,)).fetchone())
+                            if current['status'] != 'running' or expire_in(db, current, now()):
+                                return
+                        # Long waits are durable schedules, not sleeping agent processes.
+                        if task['judge_state'] not in ('pending', 'reviewing') and task['next_at'] and parse_time(task['next_at']) > dt.datetime.now(TZ):
+                            return
                     if task['judge_enabled'] and task['judge_state'] in ('pending', 'reviewing'):
                         from .agent_judge import JudgeController
                         JudgeController(manager, reviewer).review(task_id)
@@ -626,6 +681,15 @@ def run_loop(manager, task_id, executor=None, reviewer=None):
 
 def kick_auto(manager, task_id):
     task = manager.get(task_id)
+    from .research import is_research, expire_in
+    if is_research(task) and task['status'] in ('running', 'waiting_user'):
+        with manager.store.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            current = dict(db.execute('SELECT * FROM auto_tasks WHERE id=?', (task_id,)).fetchone())
+            if current['status'] not in ('running', 'waiting_user') or expire_in(db, current, now()):
+                return None
+        if task['judge_state'] not in ('pending', 'reviewing') and task['next_at'] and parse_time(task['next_at']) > dt.datetime.now(TZ):
+            return None
     if task["status"] != "running" or process_alive(task["child_pid"]):
         return None
     # OS lock is the source of truth; PIDs may have been reused after a crash.
@@ -645,4 +709,5 @@ def kick_auto(manager, task_id):
 
 def kick_running(store):
     manager = AutoContinue(store)
-    return [kick_auto(manager, t["id"]) for t in manager.snapshot()["tasks"] if t["status"] == "running"]
+    return [kick_auto(manager, t["id"]) for t in manager.snapshot()["tasks"]
+            if t["status"] == "running" or (t.get('task_kind') == 'research' and t['status'] == 'waiting_user')]

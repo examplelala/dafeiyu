@@ -4,7 +4,7 @@ from contextvars import copy_context
 from pathlib import Path
 
 from core.application.chat import remaining_tool_seconds
-from core.location import read_location
+from core.location import read_location, preferred_location
 from . import amap
 from .driving import geometry, plans
 from .map_schema import coordinate, relative_position, timestamp, validate_map
@@ -118,13 +118,24 @@ def plan_routes(arguments, base):
             'focus_id': 'destination', 'routes': [], 'mode_results': [], 'source': '高德地图路线比较', 'queried_at': timestamp()}
     origin = arguments.get('origin')
     if origin is None:
-        device = arguments.get('user_location') or 'phone'
-        if device not in ('phone', 'computer'):
+        explicit = arguments.get('user_location')
+        if explicit is not None and explicit not in ('phone', 'computer'):
             raise ValueError('定位来源必须为 phone 或 computer')
-        status = read_location(Path(base)/'reminder.sqlite3', kind=device)
-        if not status['usable']:
-            data.update(scene='place', location_note='暂时无法取得有效定位。' + status['reason'], location_device=device)
+        path = Path(base)/'reminder.sqlite3'
+        if explicit:
+            # An explicit device choice is authoritative; do not silently switch devices.
+            status = read_location(path, kind=explicit)
+            reason = status['reason']
+            status = dict(status, kind=explicit) if status['usable'] else None
+        else:
+            # User-stated origin wins above; otherwise phone first, then computer.
+            status = preferred_location(path)
+            reason = '手机和电脑位置都不可用或已过期。'
+        if status is None:
+            data.update(scene='place', location_note='暂时无法取得有效定位：' + reason + '请告诉我起点，或打开定位页更新位置。',
+                        location_device=explicit or 'phone')
             return {'kind': 'map', 'title': arguments.get('title') or '路线查询', 'map': validate_map(data)}
+        device = status['kind']
         fix = status['fix']
         origin = {'name': '我的位置（%s最近定位）' % ('手机' if device == 'phone' else '电脑'),
             'location': [fix['longitude'], fix['latitude']], 'details': [

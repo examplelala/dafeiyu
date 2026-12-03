@@ -31,9 +31,6 @@ class UnifiedFishTests(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
         self.fish = service.FishService()
-        progress = patch.object(self.fish, 'chat_progress', return_value=MagicMock())
-        self.progress = progress.start()
-        self.addCleanup(progress.stop)
         self.fish.pet = MagicMock()
         self.fish.pet.health.return_value = {'ready': True}
         self.server = Console(('127.0.0.1', 0), self.root/'work.sqlite3', 'remote-password', allow_local=True)
@@ -57,57 +54,8 @@ class UnifiedFishTests(unittest.TestCase):
         finally:
             conn.close()
 
-    def test_native_token_is_separate_from_browser_and_never_forwarded(self):
-        path = '/fish-model/v1/messages'
-        body = {'messages': [], 'stream': True}
-        with patch.object(service, 'generate', return_value={'content': [{'type': 'text', 'text': '在的。'}]}) as generate:
-            self.assertEqual(self.request(path, body)[0], 403)
-            self.assertEqual(self.request(path, body, {'X-Reminder-Token': self.server.token})[0], 403)
-            native = {'x-api-key': self.fish.token}
-            self.assertEqual(self.request(path, body, native|{'X-Forwarded-For': '1.2.3.4'})[0], 403)
-            self.assertEqual(self.request(path, body, native|{'Origin': 'https://bad.example'})[0], 403)
-            self.server.allow_local = False  # Desktop auth also works without a browser login.
-            status, raw, kind = self.request(path, body, native)
-            self.assertEqual(status, 200)
-            self.assertIn('text/event-stream', kind)
-            self.assertIn(b'event: message_stop', raw)
-            self.assertEqual(generate.call_count, 1)
-            self.assertEqual(self.request('/api/settings', {}, native)[0], 401)
-            self.server.allow_local = True
-            self.assertEqual(self.request('/api/settings', {}, native)[0], 403)
-            self.assertNotIn(self.fish.token.encode(), self.request('/fish')[1])
 
-    def test_nested_chat_callback_uses_same_port_without_deadlock(self):
-        reply = {'content': [{'type': 'text', 'text': '同一个入口连接好了。'}]}
-        def pet_chat(text):
-            status, raw, _ = self.request('/fish-model/v1/messages', {'messages': [{'role': 'user', 'content': text}]}, {'x-api-key': self.fish.token})
-            self.assertEqual(status, 200)
-            return {'ok': True, 'text': json.loads(raw)['content'][0]['text']}
-        self.fish.pet.chat.side_effect = pet_chat
-        with patch.object(service, 'generate', return_value=reply):
-            status, raw, _ = self.request('/api/fish/chat', {'text': '你好'}, {'X-Reminder-Token': self.server.token})
-            self.assertEqual(status, 200)
-            self.assertIn('同一个入口', json.loads(raw)['text'])
 
-    def test_hosted_chat_tools_create_once_and_keep_receipts_out_of_the_reply(self):
-        self.fish.bind_application(self.server.application)
-        def generate(body, **kwargs):
-            self.assertTrue(kwargs['tools'])
-            if isinstance(body['messages'][-1]['content'],list):
-                return {'content':[{'type':'text','text':'已创建提醒。'}],'stop_reason':'end_turn'}
-            return {'content':[{'type':'tool_use','id':'create','name':'create_reminder','input':
-                {'title':'交表','text':'记得交表','at':'2099-01-01T09:00:00+08:00'}}]}
-        body={'messages':[{'role':'user','content':'2099年1月1日九点提醒交表'}],'stream':True}
-        with patch.object(service,'generate',side_effect=generate), patch.object(service,'system_context',return_value='真实上下文'):
-            for _ in range(2):
-                code,raw,kind=self.request('/fish-model/v1/messages',body,{'x-api-key':self.fish.token})
-                self.assertEqual(code,200);self.assertIn('text/event-stream',kind)
-                task=self.server.repository.rows('work_tasks')[0]
-                self.assertNotIn(task['id'],raw.decode())
-                self.assertNotIn('操作记录',raw.decode())
-        self.assertEqual(len(self.server.repository.rows('work_tasks')),1)
-        self.assertEqual(task['conversation_id'],'fish:owner')
-        self.assertTrue(self.progress.called)
 
     def test_exit_leaves_workbench_alive_and_reconnect_can_resume(self):
         class Observer:
@@ -127,13 +75,6 @@ class UnifiedFishTests(unittest.TestCase):
             self.assertEqual(self.request('/api/fish/connect', {}, native)[0], 200)
             self.assertTrue(self.fish.health()['active'])
 
-    def test_model_busy_and_invalid_request_release_lock(self):
-        self.fish.model_lock.acquire()
-        try:self.assertEqual(self.request('/fish-model/v1/messages', {'messages': []}, {'x-api-key': self.fish.token})[0], 429)
-        finally:self.fish.model_lock.release()
-        with patch.object(service, 'generate', side_effect=ValueError('消息无效')):
-            self.assertEqual(self.fish.model_reply({})[0], 400)
-        self.assertFalse(self.fish.model_lock.locked())
 
     def test_memory_textarea_appends_an_entry_and_skips_duplicates(self):
         body = {'name': '小鱼', 'user_name': '你', 'entry_text': '重要通知先说结论和时间。'}
@@ -154,6 +95,34 @@ class UnifiedFishTests(unittest.TestCase):
             self.assertFalse(self.fish.stop.is_set())
         finally:another.close()
 
+
+    def test_retired_web_chat_and_native_model_return_gone(self):
+        status, raw, _ = self.request('/api/fish/chat', {'text':'你好'}, {'X-Reminder-Token':self.server.token})
+        self.assertEqual(status, 410)
+        self.assertEqual(json.loads(raw)['code'], 'fish_chat_retired')
+        status, raw, _ = self.request('/fish-model/v1/messages', {'messages':[]}, {'X-Fish-Token':self.fish.token})
+        self.assertEqual(status, 410)
+        self.fish.pet.chat.assert_not_called()
+
+    def test_notification_reply_uses_injected_router_without_pet_chat(self):
+        router = MagicMock(return_value={'text':'已交给大小姐'})
+        self.fish.bind_application(self.server.application, router)
+        route = {'root_id':'om_card','task_id':'task'}
+        self.assertEqual(self.fish.card_reply(route, '继续', 'om_reply')['text'], '已交给大小姐')
+        router.assert_called_once_with(route, '继续', 'om_reply')
+        self.fish.pet.chat.assert_not_called()
+
+    def test_retirement_suppresses_old_random_chats_and_preserves_reminders(self):
+        from core.contracts import MessageIntent
+        app=self.server.application
+        proactive=app.communication.publish(MessageIntent(key='old-random',kind='proactive',title='闲聊',
+            text='旧消息',channels=('web','feishu'),source='test'))
+        reminder=app.communication.publish(MessageIntent(key='reminder',kind='reminder',title='提醒',
+            text='仍需通知',channels=('web','feishu'),source='test'))
+        self.fish.bind_application(app)
+        with app.store.connect() as db:
+            self.assertEqual(db.execute("SELECT status FROM message_deliveries WHERE message_id=? AND channel='feishu'",(proactive,)).fetchone()[0],'quiet')
+            self.assertEqual(db.execute("SELECT status FROM message_deliveries WHERE message_id=? AND channel='feishu'",(reminder,)).fetchone()[0],'pending')
 
 if __name__ == '__main__':
     unittest.main()

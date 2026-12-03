@@ -34,35 +34,20 @@ class FeishuChatTests(unittest.TestCase):
         with closing(sqlite3.connect(self.path)) as db, db:
             return db.execute('SELECT state,response,receipt FROM inbox WHERE message_id=?',('om_input',)).fetchone()
 
-    def test_routes_self_to_native_memory_and_replies_as_pinned_bot(self):
+    def test_direct_message_redirects_to_daxiaojie_without_native_chat(self):
         self.assertTrue(self.bridge.handle(self.event))
-        self.pet.chat.assert_called_once_with('小鱼在吗？')
-        args=self.send.call_args.args[0]
-        if args[0]=='wsl.exe':
-            args=shlex.split(args[-1])[1:]
-        self.assertIn('cli_test',args)
-        self.assertIn('bot',args)
-        self.assertIn('om_input',args)
-        self.assertIn('interactive',args)
-        card=json.loads(args[args.index('--content')+1])
-        self.assertEqual(card['body']['elements'][0]['content'],'在的，我是小鱼。')
-        self.assertIn('日常聊天',card['body']['elements'][-1]['content'])
-        key=args[args.index('--idempotency-key')+1]
-        self.assertLessEqual(len(key),50)
-        self.assertEqual(self.state(),('replied','在的，我是小鱼。','om_reply'))
-        self.note.assert_called_once()
+        self.pet.chat.assert_not_called()
+        self.assertIn('请使用大小姐', self.state()[1])
+        self.assertEqual(self.state()[0], 'replied')
+        self.send.assert_called_once()
 
-    def test_markdown_reply_preserves_the_generated_text(self):
+    def test_markdown_notification_reply_preserves_the_generated_text(self):
         markdown='## 结论\n\n- 第一项\n- 第二项'
-        self.pet.chat.return_value={'ok':True,'text':markdown}
-        self.assertTrue(self.bridge.handle(self.event))
-        args=self.send.call_args.args[0]
-        if args[0]=='wsl.exe':
-            args=shlex.split(args[-1])[1:]
-        self.assertIn('interactive',args)
-        self.assertNotIn('--text',args)
-        card=json.loads(args[args.index('--content')+1])
-        self.assertEqual(card['body']['elements'][0]['content'],markdown.replace('## 结论','**结论**'))
+        self.register()
+        self.bridge.isolated_chat=Mock(return_value={'text':markdown})
+        self.assertTrue(self.bridge.handle(self.event|{'reply_to':'om_card'}))
+        self.assertEqual(self.state()[1],markdown)
+        self.pet.chat.assert_not_called()
 
     def test_envelope_survives_wsl_warning_on_stderr(self):
         self.assertEqual(envelope_from('', 'w\x00s\x00l\x00: warning\n{"ok":true,"data":{}}'),
@@ -74,7 +59,7 @@ class FeishuChatTests(unittest.TestCase):
     def test_replayed_event_never_regenerates_or_resends(self):
         self.bridge.handle(self.event)
         self.assertFalse(self.bridge.handle(self.event|{'event_id':'new_delivery'}))
-        self.pet.chat.assert_called_once()
+        self.pet.chat.assert_not_called()
         self.send.assert_called_once()
 
     def test_rejects_other_people_chats_and_unknown_chat_types(self):
@@ -89,7 +74,7 @@ class FeishuChatTests(unittest.TestCase):
         event=self.event|{'chat_type':'group','content':'@_user_1 小鱼在吗？',
             'mentions':[{'key':'@_user_1','name':'通用消息通知','id':'ou_bot'}]}
         self.assertTrue(self.bridge.handle(event))
-        self.pet.chat.assert_called_once_with('小鱼在吗？')
+        self.pet.chat.assert_not_called()
         self.assertEqual(self.state()[0],'replied')
 
     def test_group_message_with_only_a_mention_is_ignored(self):
@@ -106,7 +91,7 @@ class FeishuChatTests(unittest.TestCase):
         self.assertEqual(saved['chat_id'],'oc_fish')
         self.assertEqual(saved['sender_id'],'ou_self')
         self.assertFalse(bridge.handle(self.event|{'chat_id':'oc_other','message_id':'om_other'}))
-        self.pet.chat.assert_called_once()
+        self.pet.chat.assert_not_called()
 
     def test_group_never_bootstraps_an_empty_config(self):
         config={'enabled':True,'profile':'cli_test','sender_id':'','chat_id':''}
@@ -115,24 +100,7 @@ class FeishuChatTests(unittest.TestCase):
         self.assertFalse(bridge.handle(self.event|{'chat_type':'group'}))
         self.pet.chat.assert_not_called()
 
-    def test_reply_sends_the_same_meme_as_an_image(self):
-        memes=Path(self.tmp.name)/'memes';memes.mkdir();(memes/'可爱.png').write_bytes(b'png')
-        self.pet.chat.return_value={'ok':True,'text':'给你～','image':'可爱'}
-        self.bridge.meme_dirs=lambda:[memes]
-        self.assertTrue(self.bridge.handle(self.event))
-        self.assertEqual(self.send.call_count,2)
-        image_args=self.send.call_args_list[1].args[0]
-        if image_args[0]=='wsl.exe':
-            image_args=shlex.split(image_args[-1])[1:]
-        self.assertIn('--image',image_args)
-        self.assertIn('./可爱.png',image_args)
-        self.assertEqual(self.send.call_args_list[1].kwargs['cwd'],str(memes))
-        self.assertEqual(self.state()[0],'replied')
 
-    def test_unknown_meme_name_is_not_sent(self):
-        self.pet.chat.return_value={'ok':True,'text':'给你～','image':'../secret.png'}
-        self.assertEqual(self.bridge.handle(self.event),True)
-        self.assertEqual(self.send.call_count,1)
 
     def test_proactive_event_is_pushed_to_the_bound_chat(self):
         self.assertTrue(self.bridge.notify('到时间啦：该交房租了','evt-1'))
@@ -154,14 +122,15 @@ class FeishuChatTests(unittest.TestCase):
 
     def test_post_is_already_decoded_by_cli(self):
         self.bridge.handle(self.event|{'message_type':'post','content':'直接读文字，不要再解 JSON'})
-        self.pet.chat.assert_called_once_with('直接读文字，不要再解 JSON')
+        self.pet.chat.assert_not_called()
 
     def test_uncertain_send_retains_answer_without_model_retry(self):
         self.send.side_effect=subprocess.TimeoutExpired('cli',45)
         self.bridge.handle(self.event)
-        self.assertEqual(self.state()[:2],('reply_unknown','在的，我是小鱼。'))
+        self.assertEqual(self.state()[0],'reply_unknown')
+        self.assertIn('请使用大小姐',self.state()[1])
         self.bridge.handle(self.event)
-        self.pet.chat.assert_called_once()
+        self.pet.chat.assert_not_called()
         self.assertEqual(self.bridge.health()['last_error'],'SendError')
 
     def test_missing_message_receipt_is_not_success(self):
@@ -182,10 +151,11 @@ class FeishuChatTests(unittest.TestCase):
         self.pet.chat.assert_not_called()
         self.assertIn('2000',self.state()[1])
 
-    def test_model_failure_is_explicit_and_not_claimed_successful(self):
-        self.pet.chat.side_effect=RuntimeError('private upstream details')
-        self.bridge.handle(self.event)
-        self.assertIn('没能完成回复',self.state()[1])
+    def test_notification_route_failure_does_not_leak_private_details(self):
+        self.register()
+        self.bridge.isolated_chat=Mock(side_effect=RuntimeError('private upstream details'))
+        self.bridge.handle(self.event|{'reply_to':'om_card'})
+        self.assertIn('没能完成',self.state()[1])
         self.assertNotIn('private',self.state()[1])
 
     def test_disabled_or_stopped_bridge_does_not_process(self):
@@ -222,12 +192,11 @@ class FeishuChatTests(unittest.TestCase):
         self.bridge.handle(self.event|{'reply_to':'om_second','root_id':'om_first'})
         self.assertEqual(self.bridge.isolated_chat.call_args.args[0]['task_id'],'task2')
 
-    def test_proactive_quote_explicitly_brings_seed_into_daily_chat(self):
+    def test_old_proactive_quote_does_not_restart_daily_chat(self):
         self.register(kind='proactive')
-        self.bridge.handle(self.event|{'reply_to':'om_card','content':'接着聊'})
-        self.assertIn('卡片原文',self.pet.chat.call_args.args[0])
-        self.assertIn('接着聊',self.pet.chat.call_args.args[0])
-        self.assertEqual(self.bridge.routes.find(['om_reply'],'oc_fish')['kind'],'direct')
+        self.bridge.handle(self.event|{'reply_to':'om_card'})
+        self.pet.chat.assert_not_called()
+        self.assertIn('请使用大小姐',self.state()[1])
 
     def test_unknown_reference_does_not_leak_into_daily_context(self):
         self.bridge.handle(self.event|{'reply_to':'om_unknown'})
@@ -302,7 +271,7 @@ class FeishuChatTests(unittest.TestCase):
         self.note.assert_not_called()
         # A later unquoted sentence is still ordinary daily chat.
         self.bridge.handle(self.event)
-        self.pet.chat.assert_called_once_with('小鱼在吗？')
+        self.pet.chat.assert_not_called()
 
     def test_callback_replay_and_double_click_do_not_repeat_updates(self):
         self.register(callback_probe=True)
@@ -338,18 +307,12 @@ class FeishuChatTests(unittest.TestCase):
         self.assertTrue(self.bridge.handle(self.callback(event_id='evt-retry')))
         self.assertEqual(self.bridge.health()['card_actions']['verified'],1)
 
-    def test_acknowledgement_card_uses_the_task_scope_and_accepted_state(self):
-        self.bridge.recent_actions = lambda since: [
-            {'card_type': 'query', 'id': 'task1', 'title': '德邦基金校招', 'action': 'query'}]
-        self.assertTrue(self.bridge.handle(self.event))
-        args = self.send.call_args.args[0]
-        if args[0] == 'wsl.exe':
-            args = shlex.split(args[-1])[1:]
-        card = json.loads(args[args.index('--content') + 1])
-        self.assertIn('查询', card['header']['title']['content'])
-        self.assertIn('已受理', json.dumps(card, ensure_ascii=False))
-        self.assertIn('独立问答', card['body']['elements'][-1]['content'])
-        self.assertNotIn('日常聊天', json.dumps(card, ensure_ascii=False))
+    def test_direct_message_does_not_inherit_previous_creation_receipts(self):
+        self.bridge.recent_actions=Mock(return_value=[{'card_type':'query','id':'old-task','title':'旧任务'}])
+        self.bridge.handle(self.event)
+        self.bridge.recent_actions.assert_not_called()
+        self.pet.chat.assert_not_called()
+        self.assertIn('请使用大小姐',self.state()[1])
 
     def progress_event(self, value):
         return {'type': 'card.action.trigger', 'event_id': 'evt-progress-1',

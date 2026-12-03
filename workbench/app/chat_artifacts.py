@@ -94,15 +94,26 @@ def prepare_map(data, base):
             raise ValueError('user_location 必须为 phone 或 computer')
         if data.get('reference') is not None:
             raise ValueError('用户位置与指定参照点只能选择一种')
-        from core.location import read_location
-        status = read_location(Path(base) / 'reminder.sqlite3', kind=device)
-        if status['usable']:
+        from core.location import read_location, preferred_location
+        path = Path(base) / 'reminder.sqlite3'
+        if device == 'computer':
+            # An explicit computer reference is authoritative; do not switch devices.
+            raw = read_location(path, kind='computer')
+            reason = raw['reason']
+            status = dict(raw, kind='computer') if raw['usable'] else None
+        else:
+            # Phone is preferred; fall back to computer when the phone fix is unusable.
+            status = preferred_location(path)
+            reason = '手机和电脑位置都不可用或已过期。'
+        if status is not None:
+            actual = status['kind']
             fix = status['fix']
-            data['reference'] = {'name': '我的位置（%s最近定位）' % ('手机' if device == 'phone' else '电脑'),
+            data['reference'] = {'name': '我的位置（%s最近定位）' % ('手机' if actual == 'phone' else '电脑'),
                 'kind': 'user', 'location': [fix['longitude'], fix['latitude']],
                 'observed_at': fix['observed_at'], 'accuracy_m': fix['accuracy_m']}
+            data['location_device'] = actual
         else:
-            data['location_note'] = '暂时无法取得有效定位。' + status['reason']
+            data['location_note'] = '暂时无法取得有效定位：' + reason + '请更新定位或指定参照点。'
             data['location_device'] = device
     reference = data.get('reference')
     if isinstance(reference, dict) and reference.get('kind') == 'user':
@@ -119,7 +130,7 @@ def prepare_map(data, base):
         if not usable:
             data.pop('reference')
             data['location_note'] = '暂时无法取得有效定位：定位时间或精度不满足要求，请刷新设备定位。'
-            data['location_device'] = device or 'phone'
+            data['location_device'] = data.get('location_device') or device or 'phone'
     if (device is not None or isinstance(reference, dict) and reference.get('kind') == 'user') and 'reference' not in data:
         points = data.get('points', [])
         if isinstance(points, list):

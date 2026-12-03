@@ -38,6 +38,7 @@ def page_state(server, view):
         data['inspection'] = inspection.status(store, limit=60 if view == 'runs' else 14)
     if view == 'work':
         data['task_view'] = task_views(store, include_inspection=False)
+        data['research_tasks'] = [t for t in server.auto.summary()['tasks'] if t.get('task_kind') == 'research']
     elif view == 'settings':
         data['model_policy'] = ModelFallback(store).snapshot(settings)
     return data

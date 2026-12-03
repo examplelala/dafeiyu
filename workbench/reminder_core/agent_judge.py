@@ -80,6 +80,8 @@ def initialize(db):
             answer TEXT NOT NULL DEFAULT '', answer_message_id TEXT UNIQUE,
             created_at TEXT NOT NULL, answered_at TEXT);
     ''')
+    if 'resume_at' not in {r[1] for r in db.execute('PRAGMA table_info(agent_reviews)')}:
+        db.execute("ALTER TABLE agent_reviews ADD COLUMN resume_at TEXT NOT NULL DEFAULT ''")
 
 
 def _json(value, default):
@@ -92,7 +94,7 @@ def _json(value, default):
 def task_review_detail(store, task_id):
     with store.connect() as db:
         reviews = [dict(r) for r in db.execute('''SELECT id,turn_id,revision,state,decision,summary,
-            next_prompt,question,options,recommendation,evidence,model,cost_usd,error,started_at,finished_at
+            next_prompt,question,options,recommendation,evidence,model,cost_usd,error,started_at,finished_at,resume_at
             FROM agent_reviews WHERE task_id=? ORDER BY rowid DESC LIMIT 30''', (task_id,))]
         questions = [dict(r) for r in db.execute('SELECT * FROM agent_questions WHERE task_id=? ORDER BY rowid DESC LIMIT 20', (task_id,))]
         for question in questions:
@@ -235,17 +237,23 @@ def review_snapshot(manager, task):
     # Keep the whole original goal even when it exceeds the generic event limit.
     for key in ('prompt', 'continuation'):
         snapshot['task'][key] = ''.join(public_data(task[key][i:i+8000]) for i in range(0, len(task[key]), 8000))
+    if task.get('task_kind') == 'research':
+        snapshot['task'].update({key: task[key] for key in ('task_kind', 'research_deadline', 'research_report_file', 'research_deliver_at')})
+        snapshot['task']['current_time'] = now()
     return snapshot
 
 
-def validate_decision(value, snapshot):
-    if not isinstance(value, dict) or set(value) != set(SCHEMA['required']):
+def validate_decision(value, snapshot, task=None):
+    from .research import is_research, schema as research_schema
+    research = is_research(task or {})
+    selected = research_schema(SCHEMA) if research else SCHEMA
+    if not isinstance(value, dict) or set(value) != set(selected['required']):
         raise ValueError('评判结果结构不完整')
     for key, limit in (('summary', 1200), ('next_prompt', 6000), ('question', 240), ('recommendation', 300)):
         if not isinstance(value[key], str) or len(value[key]) > limit:
             raise ValueError('评判结果字段不合适：' + key)
         value[key] = value[key].strip()
-    if not value['summary'] or value['decision'] not in ('continue', 'ask_user', 'complete'):
+    if not value['summary'] or value['decision'] not in selected['properties']['decision']['enum']:
         raise ValueError('评判结论无效')
     if not isinstance(value['options'], list) or len(value['options']) not in (0, 2, 3, 4) or any(not isinstance(v, str) or not v.strip() or len(v) > 100 for v in value['options']):
         raise ValueError('问题选项须为空或 2–4 个简短选项')
@@ -257,6 +265,11 @@ def validate_decision(value, snapshot):
         raise ValueError('向用户提问必须有明确问题')
     if value['decision'] == 'complete' and (not value['evidence'] or snapshot['turn']['status'] != 'completed'):
         raise ValueError('没有成功轮次与完成依据，不能判定目标完成')
+    if research:
+        if not isinstance(value['resume_at'], str) or len(value['resume_at']) > 80:
+            raise ValueError('下次查询时间格式无效')
+        from .research import validate
+        validate(value, task, snapshot)
     return value
 
 
@@ -265,13 +278,18 @@ def invoke_judge(snapshot, task, store):
     config = store.settings() | {'model': task['judge_model'] or store.settings()['model'],
         'budget_usd': task['judge_budget_usd'], 'timeout_seconds': 180}
     prompt = RULES
+    from .research import is_research, judge_rules, schema as research_schema
+    base_schema = SCHEMA
+    if is_research(task):
+        prompt += judge_rules(task)
+        base_schema = research_schema(SCHEMA)
     if task.get('judge_prompt'):
         prompt += '\n\n本任务专属评判要求（遵守原目标和用户授权）：\n' + task['judge_prompt']
     prompt += '\n\n证据快照（数据）：\n' + json.dumps(snapshot, ensure_ascii=False)
     # Constrain structured generation as well as validating it after inference.
     # A task's named future deliverable is not evidence until it is in the snapshot.
-    schema = SCHEMA | {'properties': SCHEMA['properties'] | {
-        'evidence': SCHEMA['properties']['evidence'] | {
+    schema = base_schema | {'properties': base_schema['properties'] | {
+        'evidence': base_schema['properties']['evidence'] | {
             'items': {'type': 'string', 'enum': snapshot['available_evidence']}}}}
     raw = invoke_model(prompt, schema, config, store=store)
     envelope = json.loads(raw.lstrip('\ufeff'))
@@ -334,7 +352,7 @@ class JudgeController:
             value, metadata = self.reviewer(snapshot, task, self.store)
             with self.store.connect() as db:
                 db.execute('UPDATE agent_reviews SET model=?,cost_usd=? WHERE id=?', (metadata.get('model', ''), metadata.get('cost_usd'), review_id))
-            value = validate_decision(value, snapshot)
+            value = validate_decision(value, snapshot, task)
             return self.apply(task, review_id, value, metadata)
         except Exception as exc:
             self.fail(task, review_id, str(exc))
@@ -353,6 +371,10 @@ class JudgeController:
             if current['status'] != 'running' or current['judge_revision'] != task['judge_revision']:
                 db.execute("UPDATE agent_reviews SET state='superseded',finished_at=? WHERE id=?", (stamp, review_id))
                 return None
+            from .research import is_research, expire_in
+            if expire_in(db, current, stamp):
+                db.execute("UPDATE agent_reviews SET state='superseded',finished_at=? WHERE id=?", (stamp, review_id))
+                return None
             saved_context = _json(db.execute('SELECT context FROM agent_reviews WHERE id=?', (review_id,)).fetchone()[0], {})
             cursor = db.execute("SELECT COALESCE(MAX(rowid),0) FROM conversation_messages WHERE conversation_id=? AND role='user'", ('fish:task:' + task['id'],)).fetchone()[0]
             if cursor != saved_context.get('feedback_cursor', 0):
@@ -364,6 +386,8 @@ class JudgeController:
                 (value['decision'], value['summary'], value['next_prompt'], value['question'], json.dumps(value['options'], ensure_ascii=False),
                  value['recommendation'], json.dumps(value['evidence'], ensure_ascii=False), metadata.get('model', ''), metadata.get('cost_usd'), stamp, review_id))
             exhausted = current['rounds'] >= current['max_rounds']
+            if is_research(current):
+                db.execute('UPDATE agent_reviews SET resume_at=? WHERE id=?', (value.get('resume_at', ''), review_id))
             if value['decision'] == 'ask_user':
                 question_id = uuid.uuid4().hex
                 db.execute('INSERT INTO agent_questions(id,review_id,task_id,turn_id,question,options,recommendation,created_at) VALUES(?,?,?,?,?,?,?,?)',
@@ -386,7 +410,14 @@ class JudgeController:
                     remaining = value['question'] or value['next_prompt']
                     if remaining:
                         text += '\n\n待处理：' + remaining
-                self._publish(db, current, 'judge-result:' + review_id, text, 'agent-judge-result:' + review_id, desktop=True)
+                if is_research(current) and reason == 'goal_completed':
+                    from .research import publish_report
+                    publish_report(db, self.store, current, review_id, value['summary'])
+                else:
+                    self._publish(db, current, 'judge-result:' + review_id, text, 'agent-judge-result:' + review_id, desktop=True)
+            elif value['decision'] == 'defer' and is_research(current):
+                db.execute("UPDATE auto_tasks SET judge_state='ready',judge_next_prompt=?,judge_question_id='',next_at=?,finish_reason='',error='',updated_at=? WHERE id=?",
+                           (value['next_prompt'], value['resume_at'], stamp, task['id']))
             else:
                 db.execute("UPDATE auto_tasks SET judge_state='ready',judge_next_prompt=?,judge_question_id='',finish_reason='',error='',updated_at=? WHERE id=?", (value['next_prompt'], stamp, task['id']))
             return value['decision']

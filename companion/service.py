@@ -5,13 +5,10 @@ import secrets
 import threading
 import time
 
-from .common import DATA, PetClient, memory, save_memory, secret, read_json, write_json
+from .common import DATA, PetClient, memory, save_memory, secret, read_json, write_json, stamp
 from .events import EventFeed, Observer
-from .model_proxy import generate, anthropic_stream, GatewayError
 from .feishu_chat import FeishuChatBridge
-from .context import system_context
-from .memory_store import SYSTEM_BUDGET, TRANSCRIPT_BUDGET, redact, save_entries, summary as memory_summary
-from core.reasoning import ContextReasoner
+from .memory_store import save_entries, summary as memory_summary
 
 
 class FishService:
@@ -29,12 +26,14 @@ class FishService:
         self.feishu = None
         self.application = None
 
-    def bind_application(self, application):
+    def bind_application(self, application, notification_replies=None):
         self.application = application
-        self.reasoner = ContextReasoner(lambda:system_context(application.store.path, include_workbench=False),
-            lambda request, tools: generate(request, tools=tools, context='', config=application.store.settings(),
-                deadline_seconds=request.get('_remaining_seconds',50), max_chars=SYSTEM_BUDGET),
-            max_chars=SYSTEM_BUDGET)
+        self.notification_replies = notification_replies
+        # Retired random conversations must not emerge from an old outbox.
+        with application.store.connect() as db:
+            db.execute("UPDATE message_deliveries SET status='quiet',updated_at=? "
+                       "WHERE status IN ('pending','retry') AND message_id IN "
+                       "(SELECT id FROM message_intents WHERE kind='proactive')", (stamp(),))
         self.feed = EventFeed(communications=application.communication,
             feedback=application.feedback.process, feishu_flush=application.flush_notifications)
 
@@ -106,10 +105,7 @@ class FishService:
         if action == 'history' and body is None:
             return self.pet.history()
         if action == 'chat':
-            text = body.get('text', '')
-            if set(body) != {'text'} or not isinstance(text, str) or not 1 <= len(text.strip()) <= 2000:
-                raise ValueError('请发送 1–2000 字的消息')
-            return self.pet.chat(text.strip())
+            raise ValueError('小鱼对话已关闭，请使用大小姐。')
         if action == 'memory':
             payload = dict(body)
             entry_text = payload.pop('entry_text', '')
@@ -151,135 +147,10 @@ class FishService:
                     'id': 'main', 'display': 'web' if action == 'hide' else 'desktop'})
         raise ValueError('不支持的小鱼操作')
 
-    @staticmethod
-    def _native_messages():
-        data = read_json(DATA / 'pet-home/dsh-pet/memory.json', {}) or {}
-        node = data
-        for _ in range(3):
-            if not isinstance(node, dict):
-                return []
-            if isinstance(node.get('messages'), list):
-                return node['messages']
-            node = node.get('main')
-        return []
-
-    @staticmethod
-    def _epoch(value):
-        if isinstance(value, (int, float)):
-            return float(value) / 1000 if value > 10**11 else float(value)
-        if isinstance(value, str) and value:
-            try:
-                return dt.datetime.fromisoformat(value.replace('Z', '+00:00')).timestamp()
-            except ValueError:
-                return 0.0
-        return 0.0
-
-    def full_history(self, body):
-        """Every preserved chat turn, newest kept first when the budget is tight."""
-        rows = []
-        for message in self._native_messages():
-            if not isinstance(message, dict):
-                continue
-            role, content = message.get('role'), message.get('content')
-            if role in ('user', 'assistant') and isinstance(content, str) and content.strip():
-                rows.append({'role': role, 'content': redact(content, 12000),
-                             'at': self._epoch(message.get('ts')), 'sources': {'native'}})
-        try:
-            recent = self.application.conversations.recent(
-                ('fish:owner', 'fish:card:', 'fish:task:'), limit=2000)
-        except Exception:
-            recent = []
-        for message in recent:
-            role, content = message.get('role'), message.get('text')
-            if role in ('user', 'assistant') and isinstance(content, str) and content.strip():
-                rows.append({'role': role, 'content': redact(content, 12000),
-                             'at': self._epoch(message.get('created_at')), 'sources': {'journal'}})
-        # The pet and the workbench keep the same turn in two files. Collapse
-        # only near-simultaneous copies: a phrase repeated at another time is
-        # real conversation and must survive.
-        unique, groups = [], {}
-        def same_turn(left, right):
-            if not left['at'] or not right['at']:
-                return True
-            return abs(left['at'] - right['at']) <= 300
-        for row in rows:
-            key = (row['role'], ' '.join(row['content'].split()))
-            group = groups.setdefault(key, [])
-            # Match each mirror only once. Identical phrases within either
-            # source are real turns, even when they occur seconds apart.
-            duplicate = next((item for item in group
-                              if item['sources'].isdisjoint(row['sources']) and same_turn(item, row)), None)
-            if duplicate is not None:
-                duplicate['sources'].update(row['sources'])
-                if row['at'] and not duplicate['at']:
-                    duplicate['at'] = row['at']
-                continue
-            group.append(row)
-            unique.append(row)
-        kept, used, omitted = [], 0, 0
-        # Stable chronological sorting preserves DSH-PET's user/assistant order
-        # when it gives both messages the same completion timestamp.
-        ordered = sorted(unique, key=lambda item: item['at'])
-        for index, row in enumerate(reversed(ordered)):
-            size = len(row['content']) + 1
-            if used + size > TRANSCRIPT_BUDGET:
-                # Everything older is left out too; counting all of it keeps
-                # the injected note literally true.
-                omitted = len(ordered) - index
-                break
-            kept.append({'role': row['role'], 'content': row['content']})
-            used += size
-        kept.reverse()
-        if omitted:
-            kept.insert(0, {'role': 'user',
-                            'content': '[更早的 %d 条聊天因上下文预算未注入]' % omitted})
-        current = next((m.get('content') for m in reversed(body.get('messages') or [])
-                        if isinstance(m, dict) and m.get('role') == 'user'), '')
-        if isinstance(current, list):
-            current = '\n'.join(block.get('text', '') for block in current
-                                if isinstance(block, dict) and block.get('type') == 'text')
-        if isinstance(current, str) and current.strip():
-            current = redact(current, 12000)
-            if not kept or kept[-1].get('role') != 'user' or kept[-1].get('content') != current:
-                kept.append({'role': 'user', 'content': current})
-        return kept or list(body.get('messages') or [])
-
     def model_reply(self, body):
-        self.last_user_at = time.time()
-        kind = 'application/json; charset=utf-8'
-        if not self.model_lock.acquire(blocking=False):
-            return 429, {'type': 'error', 'error': {'type': 'rate_limit_error',
-                        'message': '小鱼正在回复上一句话，请稍等'}}, kind
-        try:
-            if self.application is not None:
-                original = body.get('messages')
-                body = dict(body, messages=self.full_history(body))
-                # Retries carry the same pet-side slice; the enlarged history
-                # must not change the request identity used for deduplication.
-                result = self.application.chat(body, self.reasoner.generate,
-                    progress_factory=self.chat_progress, deadline_seconds=120,
-                    fingerprint_messages=original)
-            else:
-                result = generate(body)
-            if body.get('stream'):
-                return 200, anthropic_stream(result), 'text/event-stream; charset=utf-8'
-            return 200, result, kind
-        except ValueError as exc:
-            return 400, {'error': str(exc)}, kind
-        except GatewayError as exc:
-            return 503, {'type': 'error', 'error': {'type': 'api_error', 'message': str(exc)}}, kind
-        finally:
-            self.model_lock.release()
+        return 410, {'error': '小鱼对话已关闭，请使用大小姐。', 'code': 'fish_chat_retired'}, 'application/json; charset=utf-8'
 
     def card_reply(self, route, text, message_id):
-        if self.application is None:
-            raise RuntimeError('工作台尚未连接')
-        result = self.application.card_chat(route, text, message_id,
-            lambda body, tools: generate(body, tools=tools, context='',
-                config=self.application.store.settings(), deadline_seconds=body.get('_remaining_seconds', 50)),
-            progress_factory=self.chat_progress)
-        return {'text': '\n'.join(block.get('text', '') for block in result.get('content', []) if block.get('type') == 'text')}
-
-    def chat_progress(self, context, text):
-        from workbench.reminder_core.execution.progress import ProgressMirror
-        return ProgressMirror.start_chat(context, text)
+        if self.notification_replies is None:
+            raise RuntimeError('通知回复通道尚未连接')
+        return self.notification_replies(route, text, message_id)

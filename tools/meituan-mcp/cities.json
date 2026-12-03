@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "cities": {
+    "成都": {"city_id": 8, "verified_on": "2026-12-01", "verified_by": "live_dianping_search"},
+    "达州": {"city_id": 251, "verified_on": "2026-12-01", "verified_by": "live_dianping_search"}
+  }
+}

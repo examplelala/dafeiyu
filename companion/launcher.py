@@ -141,7 +141,7 @@ def start():
  pet,fresh=ensure_pet()
  # Start the adapter only after the pet has written its private runtime manifest.
  ensure_adapter()
- desired={'protocol':'anthropic','baseUrl':'http://127.0.0.1:8765/fish-model','model':workbench['settings']['model'],'apiKey':secret(),'enabled':True,'automaticWhispers':False,'maxTokens':1024,'timeoutMs':150000}
+ desired={'protocol':'anthropic','baseUrl':'http://127.0.0.1:8765/fish-model','model':workbench['settings']['model'],'apiKey':secret(),'enabled':False,'automaticWhispers':False,'maxTokens':1024,'timeoutMs':150000}
  current=read_json(HOME/'dsh-pet/standalone-ai.json',{})
  timeout_applied=True
  if any(current.get(k)!=v for k,v in desired.items()):
@@ -152,12 +152,12 @@ def start():
    timeout_applied=False
    try:pet.call('/standalone-ai/settings',desired|{'timeoutMs':60000})
    except Exception:pass
- if fresh:pet.call('/dsh-pet-7340/menu/item',{'owner':'工作台','labels':['打开工作台','和小鱼聊聊','查看最近结果','安静一小时'],'target':'desktop'})
+ if fresh:pet.call('/dsh-pet-7340/menu/item',{'owner':'工作台','labels':['打开工作台','查看最近结果','安静一小时'],'target':'desktop'})
  config=pet.call('/dsh-pet-7340/config')
  display=next((p.get('display') for p in config['main']['pets'] if p['id']=='main'),None)
  if display not in ('desktop','both'):pet.call('/dsh-pet-7340/pet-display',{'id':'main','display':'desktop'})
  if fresh:
-  pet.say('我来啦～工作台准备好了。右键可以聊天或打开工作台。' if gateway else '我来啦～工作台准备好了，模型连接还需要检查一下。',12000)
+  pet.say('我来啦～工作台准备好了。右键可以打开工作台和查看通知。' if gateway else '我来啦～工作台准备好了，模型连接还需要检查一下。',12000)
  report={'ok':True,'pet':pet.health(),'gateway_ready':gateway,'gateway_error':gateway_error,'timeout_applied':timeout_applied,'workbench':'http://127.0.0.1:8765','chat':'http://127.0.0.1:8765/fish','started_at':stamp(),'original_package':'dsh-pet@0.3.8'}
  write_json(DATA/'launch-result.json',report)
  return report

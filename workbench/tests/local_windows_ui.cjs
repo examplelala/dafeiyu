@@ -71,6 +71,7 @@ function fixtures(){
   assert.equal(await page.getByRole('button',{name:'会话',exact:true}).count(),0,'old session menu must not compete with the shared list');
   assert.equal(await page.locator('.lw-replaced-control:visible').count(),0);
   const capabilityButton=page.getByRole('button',{name:'大小姐的能力',exact:true}),capabilityDialog=page.locator('#dax-capabilities-dialog');
+  const capabilityPosition=await capabilityButton.boundingBox();assert(capabilityPosition&&capabilityPosition.x>width/2,'capability button belongs to the right-side controls');
   async function controlColumn(controls){
    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
    const boxes=await Promise.all(controls.map(control=>control.boundingBox()));assert(boxes.every(Boolean));
@@ -106,9 +107,9 @@ function fixtures(){
   assert(await capabilityDialog.locator('[data-group=feishu]').evaluate(n=>n===document.activeElement));
   await page.keyboard.press('Enter');await capabilityDialog.locator('[data-group-detail=feishu]').waitFor();
   await page.keyboard.press('Escape');assert.equal(await capabilityDialog.getAttribute('open'),null);assert(await capabilityButton.evaluate(n=>n===document.activeElement));
-  await page.locator('.section-link[data-view=inbox]').click();assert(await capabilityButton.isHidden());
-  await page.locator('.section-link[data-view=fish]').click();assert(await capabilityButton.isHidden());
-  await page.locator('.section-link[data-view=daxiaojie]').click();assert(await capabilityButton.isVisible());
+  await page.evaluate(()=>window.Workbench.show('inbox'));assert(await capabilityButton.isHidden());
+  await page.evaluate(()=>window.Workbench.show('overview'));assert(await capabilityButton.isHidden());
+  await page.evaluate(()=>window.Workbench.show('daxiaojie'));assert(await capabilityButton.isVisible());
   assert.equal(calls.length,0,'reading capabilities must not issue window mutations');
   await panel();const phoneHistory=page.locator('.lw-phone-history');await phoneHistory.locator('summary').click();
   await phoneHistory.getByText('上一次手机会话',{exact:true}).waitFor();assert(await phoneHistory.getByRole('button',{name:'新建手机同步会话',exact:true}).isVisible());await phoneHistory.locator('summary').click();
@@ -228,7 +229,7 @@ function fixtures(){
   });}
   async function sharedMessages(label){assert.deepEqual(await appearance(pane(ids[0])),await appearance(baseline.locator('#daxiaojie .agent-layout .agent-messages')),`${width} ${label}: window messages differ from the main channel`);}
   function same(actual,expected,label){for(const k of ['x','y','width','height','textWidth'])assert(Math.abs(actual[k]-expected[k])<=1.5,`${width} ${label} ${k}: ${JSON.stringify({actual,expected})}`);}
-  await baseline.locator('#agent-input-daxiaojie').fill('主通道的独立草稿');const normal=await reading(baseline,'#daxiaojie .agent-layout .agent-messages');await pick('main');const normalMain=await reading(page,'#daxiaojie .agent-layout .agent-messages');await pick(ids[0]);same(await reading(page,'.lw-pane[data-window-id="'+ids[0]+'"] .lw-messages'),normalMain,'normal local');if(await page.evaluate(()=>document.body.classList.contains('chat-side-rails'))){const rail=await page.locator('.dax-window-rail').boundingBox();assert(rail.x>=normalMain.x+normalMain.width,'normal-mode conversation list must stay on the right');}
+  await baseline.locator('#agent-input-daxiaojie').fill('主通道的独立草稿');const normal=await reading(baseline,'#daxiaojie .agent-layout .agent-messages');await pick('main');const normalMain=await reading(page,'#daxiaojie .agent-layout .agent-messages');await pick(ids[0]);const retainedTitle=await page.locator('#local-windows .lw-top').boundingBox();same(await reading(page,'.lw-pane[data-window-id="'+ids[0]+'"] .lw-messages'),{...normalMain,y:normalMain.y+(retainedTitle?.height||0),height:normalMain.height-(retainedTitle?.height||0)},'normal local');if(await page.evaluate(()=>document.body.classList.contains('chat-side-rails'))){const rail=await page.locator('.dax-window-rail').boundingBox();assert(rail.x>=normalMain.x+normalMain.width,'normal-mode conversation list must stay on the right');}
   await sharedMessages('normal');
   assert.equal(await pane(ids[0]).locator('[data-message-id="plain-reply"] .agent-text,[data-message-id="plain-reply"] .agent-card-head').count(),0,'Bridge text replies must match Feishu headerless cards');
   assert.equal(await pane(ids[0]).locator('[data-message-id="plain-reply"] .agent-card').evaluate(n=>getComputedStyle(n).backgroundColor),'rgb(255, 255, 255)','ordinary replies must use the main channel white card');
@@ -251,7 +252,7 @@ function fixtures(){
   await pick(ids[0]);if(width>=1280){const rail=await page.locator('.dax-window-rail').boundingBox(),content=await reading(page,'.lw-pane[data-window-id="'+ids[0]+'"] .lw-messages');assert(rail.x+rail.width<=content.textLeft,'window rail covers the reading column');}
   await page.screenshot({path:path.join(output,'tabs-fullscreen-'+width+'.png'),fullPage:true});assert(await push.isVisible());assert(await archive.isVisible());const actions=await page.locator('.dax-window-action').evaluateAll(nodes=>nodes.filter(n=>n.getClientRects().length).map(n=>({width:n.getBoundingClientRect().width,radius:getComputedStyle(n).borderRadius})));const exit=await page.locator('#chat-focus-toggle').evaluate(n=>({width:n.getBoundingClientRect().width,radius:getComputedStyle(n).borderRadius}));for(const a of actions)assert.deepEqual(a,exit);await page.screenshot({path:path.join(output,'window-actions-'+width+'.png'),fullPage:true});
   await push.click();await page.waitForFunction(()=>document.querySelector('[role=switch][aria-label=结果推送]')?.getAttribute('aria-checked')==='true');assert.equal(windows[0].push_mode,'auto');await push.click();await page.waitForFunction(()=>document.querySelector('[role=switch][aria-label=结果推送]')?.getAttribute('aria-checked')==='false');assert.equal(windows[0].push_mode,'off');
-  await baseline.evaluate(()=>window.Workbench.show('fish'));const fishComposer=await baseline.locator('#fish .chat-composer').boundingBox(),assistantComposer=await pane(ids[0]).locator('.lw-composer').boundingBox();assert(Math.abs(fishComposer.x+fishComposer.width/2-assistantComposer.x-assistantComposer.width/2)<1.5,`${width}: assistant composer must stay centered like Fish`);
+  await baseline.evaluate(()=>window.Workbench.show('daxiaojie'));const fishComposer=await baseline.locator('#daxiaojie .chat-composer').boundingBox(),assistantComposer=await pane(ids[0]).locator('.lw-composer').boundingBox();assert(Math.abs(fishComposer.x+fishComposer.width/2-assistantComposer.x-assistantComposer.width/2)<1.5,`${width}: assistant composer must stay centered like Fish`);
   await baseline.close();await page.locator('#chat-focus-toggle').click();await page.waitForFunction(()=>!document.documentElement.classList.contains('chat-focus'));
   await pane(ids[0]).locator('textarea').focus();await page.waitForTimeout(4500);assert(await pane(ids[0]).locator('textarea').evaluate(n=>n===document.activeElement),'refresh stole composer focus');
   await Promise.all([page.waitForResponse(r=>new URL(r.url()).pathname.endsWith('/send')),pane(ids[0]).getByRole('button',{name:'发送 ↗',exact:true}).click()]);assert(calls.some(c=>c.action==='send'&&c.id===ids[0]&&c.text==='窗口一的独立草稿'));

@@ -132,3 +132,17 @@ def read_location(path, stamp=None, kind='phone'):
             return describe(db.execute(f'SELECT * FROM {TABLES[kind]} WHERE id=1').fetchone(), stamp, kind)
     except sqlite3.Error:
         return describe(None, stamp, kind)
+
+
+def preferred_location(path, stamp=None):
+    """First usable shared fix: phone, then computer; None when neither is usable.
+
+    The caller must still ask the user when this returns None; never fall back to
+    a guessed or default coordinate.
+    """
+    for kind in ('phone', 'computer'):
+        status = read_location(path, stamp, kind)
+        if status['usable']:
+            status['kind'] = kind
+            return status
+    return None

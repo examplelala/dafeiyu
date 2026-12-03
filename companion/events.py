@@ -2,16 +2,16 @@
 from contextlib import closing, contextmanager
 import datetime as dt,hashlib,json,sqlite3,threading,time,webbrowser
 if __package__:
- from .common import DATA,TZ,WORKBENCH,PetClient,memory,read_json,write_json,stamp
- from .context import snapshot
+ from .common import DATA,TZ,WORKBENCH,DB,PetClient,memory,read_json,write_json,stamp
+ from core.read_model import snapshot
 else:
- from common import DATA,TZ,WORKBENCH,PetClient,memory,read_json,write_json,stamp
- from context import snapshot
+ from common import DATA,TZ,WORKBENCH,DB,PetClient,memory,read_json,write_json,stamp
+ from core.read_model import snapshot
 
-if __package__:
- from .speech import Speaker, quiet
-else:
- from speech import Speaker, quiet
+def quiet():
+ value=read_json(DATA/'preferences.json',{}).get('muted_until','')
+ try:return bool(value and dt.datetime.fromisoformat(value).timestamp()>time.time())
+ except (ValueError,TypeError):return False
 
 from core.infrastructure.messaging_repository import communications as build_communications, SqliteMessages
 
@@ -160,11 +160,11 @@ def describe_event(kind,row,records):
 
 class Observer(threading.Thread):
  def __init__(self,feed,stop,activity=lambda: (False,0)):
-  super().__init__(daemon=True);self.feed=feed;self.stop=stop;self.pet=PetClient();self.last_status=None;self.next_bubble=0;self.last_error='';self.activity=activity;self.speaker=Speaker(self.pet,feed,stop,activity)
+  super().__init__(daemon=True);self.feed=feed;self.stop=stop;self.pet=PetClient();self.last_status=None;self.next_bubble=0;self.last_error='';self.activity=activity
  def run(self):
   while not self.stop.is_set():
    try:
-    data=snapshot();self.feed.observe(data)
+    data=snapshot(self.feed.communications.store.path if self.feed.runtime_bound else DB);self.feed.observe(data)
     active=next((t for t in data['tasks'] if t['status']=='running'),None)
     if not active:active=next((t for t in data['auto'] if t['status']=='running'),None)
     muted=quiet()
@@ -173,16 +173,15 @@ class Observer(threading.Thread):
      self.pet.status('working',active['title']) if active and not muted else self.pet.status()
      self.last_status=marker
     if time.monotonic()>=self.next_bubble:
-     if not self.activity()[0] and self.feed.flush_one(self.pet):self.speaker.note()
+     if not self.activity()[0]:self.feed.flush_one(self.pet)
      self.next_bubble=time.monotonic()+19
     result=self.pet.call('/dsh-pet-7340/menu/events?owner=工作台');clicks=result.get('events',result)
     for label,value in clicks.items():
      if not value:continue
      if label=='打开工作台':webbrowser.open('http://127.0.0.1:8765/')
-     elif label=='和小鱼聊聊':webbrowser.open('http://127.0.0.1:8765/fish')
+     elif label=='和小鱼聊聊':webbrowser.open('http://127.0.0.1:8765/?view=daxiaojie')
      elif label=='查看最近结果':webbrowser.open(next((r['url'] for r in self.feed.rows() if '?fish=' in r['url']),'http://127.0.0.1:8765/'))
      elif label=='安静一小时':write_json(DATA/'preferences.json',{'muted_until':(dt.datetime.now(TZ)+dt.timedelta(hours=1)).isoformat(timespec='seconds')})
-    self.speaker.poll(data)
     self.last_error=''
    except Exception as exc:self.last_error=str(exc)[:300]
    self.stop.wait(2)

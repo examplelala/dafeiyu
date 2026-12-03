@@ -32,7 +32,16 @@ def handle(handler,path,body=None,agent_id='daxiaojie',prefix=PREFIX):
             return handler.reply(200,{'agent_id':service.window(identity,archived=True)['agent_id']})
         if service.window(identity,archived=True)['agent_id']!=agent_id: raise ValueError('窗口不属于此助手')
         if verb=='GET' and len(parts)==1 or verb=='GET' and parts[1:]==['messages']:
-            return handler.reply(200,service.snapshot(identity))
+            query=urllib.parse.parse_qs(urllib.parse.urlsplit(handler.path).query,keep_blank_values=True)
+            options={}
+            for key in ('limit','before','after','start'):
+                if key in query:
+                    if len(query[key])!=1 or not re.fullmatch(r'[0-9]{1,19}',query[key][0]):raise ValueError('历史游标无效')
+                    options[key]=int(query[key][0])
+            if 'revision' in query:
+                if len(query['revision'])!=1 or not re.fullmatch(r'[a-f0-9]{64}',query['revision'][0]):raise ValueError('历史版本无效')
+                options['revision']=query['revision'][0]
+            return handler.reply(200,service.snapshot(identity,**options))
         if verb=='GET' and parts[1:]==['events']:
             service.window(identity);return stream(handler,service,identity,agent_id=agent_id)
         # /id/media/turn/source/index contains five segments.
@@ -67,7 +76,14 @@ def handle(handler,path,body=None,agent_id='daxiaojie',prefix=PREFIX):
 
 def stream(handler,service,identity=None,agent_id='daxiaojie'):
     query=urllib.parse.parse_qs(urllib.parse.urlsplit(handler.path).query)
-    try:after=int(handler.headers.get('Last-Event-ID') or query.get('after',['0'])[0])
+    try:
+        requested=handler.headers.get('Last-Event-ID') or query.get('after',[None])[0]
+        if requested is None:
+            # Initial snapshots cover existing history. Do not replay years of
+            # invalidations into a newly opened browser.
+            with service.store.connect() as db:
+                after=db.execute('SELECT COALESCE(MAX(seq),0) FROM local_window_events').fetchone()[0]
+        else:after=int(requested)
     except ValueError:raise ValueError('事件游标无效') from None
     handler.send_response(200)
     for k,v in {'Content-Type':'text/event-stream; charset=utf-8','Cache-Control':'no-cache, no-transform','Connection':'keep-alive','X-Accel-Buffering':'no','X-Content-Type-Options':'nosniff'}.items():handler.send_header(k,v)
@@ -88,7 +104,10 @@ def stream(handler,service,identity=None,agent_id='daxiaojie'):
                                 (after,agent_id,identity) if identity else (after,agent_id)).fetchall()
             if rows:
                 # Raw frames are durable server-side. Browsers receive bounded invalidations.
-                for row in rows:send('changed',{'window_id':row['window_id']},row['seq']);after=row['seq']
+                affected={}
+                for row in rows:affected[row['window_id']]=row['seq']
+                for changed_identity,seq in sorted(affected.items(),key=lambda pair:pair[1]):send('changed',{'window_id':changed_identity},seq)
+                after=rows[-1]['seq']
             if service.connected!=connected:
                 connected=service.connected;send('connection',{'connected':connected})
             if time.monotonic()-last_ping>8:

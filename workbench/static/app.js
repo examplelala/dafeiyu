@@ -38,12 +38,12 @@ const facts = pairs => `<dl class="detail-facts">${pairs.map(([key,value])=>`<di
 const technical = value => `<details class="technical"><summary>技术详情</summary><pre>${escapeHTML(JSON.stringify(value,null,2))}</pre></details>`;
 function webLink(value,label){try{const url=new URL(value);if(!['https:','http:'].includes(url.protocol))return '';return `<a href="${escapeHTML(url.href)}" target="_blank" rel="noopener noreferrer">${escapeHTML(label||url.hostname)} ↗</a>`;}catch{return '';}}
 function feishuLink(value){try{const url=new URL(value);if(url.protocol==='https:'&&(url.hostname==='applink.feishu.cn'||url.hostname==='feishu.cn'||url.hostname.endsWith('.feishu.cn')))return webLink(url.href,'在飞书查看');}catch{}return '';}
-function notice(message,error=false){message=(window.FishName||'小鱼')+'：'+message;clearTimeout(toastTimer);$('#notice').textContent=message;$('#notice').className='toast'+(error?' error':'');$('#notice').hidden=false;toastTimer=setTimeout(()=>{$('#notice').hidden=true;},error?8000:4000);}
+function notice(message,error=false){clearTimeout(toastTimer);$('#notice').textContent=message;$('#notice').className='toast'+(error?' error':'');$('#notice').hidden=false;toastTimer=setTimeout(()=>{$('#notice').hidden=true;},error?8000:4000);}
 function askConfirm(text,label='确认执行'){return new Promise(resolve=>{const dialog=$('#confirm-dialog');$('#confirm-text').textContent=text;$('#confirm-ok').textContent=label;dialog.returnValue='';const done=()=>{dialog.removeEventListener('close',done);resolve(dialog.returnValue==='ok');};dialog.addEventListener('close',done);dialog.showModal();});}
 async function api(path,body,retried=false){const response=await fetch(path,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-Reminder-Token':token},body:JSON.stringify(body)});let result;try{result=await response.json();}catch{throw Error('服务暂时不可用，请稍后重试。');}if(response.status===409&&result.confirm_required&&!retried){if(!await askConfirm(result.error||'这个操作需要确认'))throw Error('已取消');return api(path,{...(body||{}),confirm:true},true);}if(!response.ok)throw Error(result.error||'操作失败');return result;}
 function closeNavigation(restoreFocus=false){window.WorkbenchNavigation.dismiss(restoreFocus);}
 function show(view,navigate=true){
-  if(view==='local-windows')view='daxiaojie';if(view==='reminders')view='items';if(!names[view])view='overview';
+  if(['local-windows','fish','bailong','hakimi'].includes(view))view='daxiaojie';if(view==='reminders')view='items';if(!names[view])view='overview';
   const changed=currentView!==view;currentView=view;document.body.dataset.view=view;
   document.querySelectorAll('.view').forEach(node=>node.hidden=node.id!==view);
   window.WorkbenchNavigation.sync(view);
@@ -184,6 +184,12 @@ function renderWork(){
   const total=workScope!=='all'&&scopedExecutions?.id===workScope?scopedExecutions.total:view.execution_count;
   paint('#executions-body',runs.length?executionRows(runs):emptyRow(5,'暂无匹配的执行记录'));
   $('#task-queue-info').textContent=isTasks?`${tasks.length} 个任务`:`${total>source.length?'最近 '+source.length+' 条 / 共 '+total+' 次':runs.length+' 次执行'}`;
+  renderResearchWork(query,isTasks);
+}
+function renderResearchWork(query,isTasks){
+  const rows=(state.research_tasks||[]).filter(t=>t.title.toLowerCase().includes(query)).filter(t=>taskFilter==='all'||(taskFilter==='active'?['running','waiting_user'].includes(t.status):!['running','waiting_user'].includes(t.status)));
+  $('#research-panel').hidden=!isTasks||!rows.length;
+  paint('#research-body',rows.map(t=>`<div class="attention-row"><span>${autoBadge(t)}</span><b class="attention-title">${escapeHTML(t.title)}</b><span class="attention-detail">${escapeHTML(nextStep(t))}${t.next_at?' · '+escapeHTML(dateShort(t.next_at)):''}</span>${actionButton('auto-detail',t.id,'查看进展')}</div>`).join(''));
 }
 async function openDefinitionRuns(id){try{const data=await api('/api/definitions/'+encodeURIComponent(id));scopedExecutions={id,rows:data.executions.map(r=>({...r,title:data.task.title})),total:data.total};workScope=id;workTab='executions';$('#task-search').value='';updateTaskControls();show('work');renderWork();$('#detail-dialog').close();}catch(error){notice(error.message,true);}}
 function scanTimes(schedule){try{const v=Array.isArray(schedule.daily_times)?schedule.daily_times:JSON.parse(schedule.daily_times||'[]');return v.length?v:[String(schedule.daily_hour).padStart(2,'0')+':00'];}catch{return [];}}
@@ -313,10 +319,36 @@ function taskDetail(id){const execution=(state.task_view?.executions||[]).find(r
 async function itemDetail(id){let item=state?.items.find(i=>i.item_id===id);if(!item){try{const data=await api('/api/state?view=items');if(state)state.items=data.items;item=data.items.find(i=>i.item_id===id);}catch(error){notice(error.message,true);return;}}if(!item)return;let content=followingBadge(item)+`<h3 class="detail-title">${escapeHTML(item.title)}</h3>`+facts([['下次提醒',item.next_reminder_at?date(item.next_reminder_at):item.is_following?'尚无后续安排':'已停止'],['事项日期',item.deadline?date(item.deadline):'—']])+`<div class="detail-actions">${itemControl(item)}</div>`;if(item.reminder_sync_pending)content+=section('提醒同步',paragraph('事项状态已保存，已安排的飞书提醒正在同步停止。'));if(item.progress_note)content+=section('最近进展',paragraph(item.progress_note));if(item.source)content+=section('来源',paragraph(item.source));if(item.why_now)content+=section('关注依据',paragraph(item.why_now));const notices=item.notice_history||[];content+=`<details class="technical"><summary>通知安排记录 · ${item.reminder_count||0} 次</summary>${notices.length?listMarkup(notices,r=>`${escapeHTML(date(r.notify_at))} · ${escapeHTML(r.resource_type==='task'?'飞书任务':'飞书日历')} ${badge(r.status)}${feishuLink(r.url)}`):paragraph('暂无通知安排记录')}</details>`;content+=technical(item);openDetail('事项详情',content);}
 function reminderDetail(id){const reminder=state.reminders.find(r=>r.id===id);if(reminder)itemDetail(reminder.item_id);}
 function notificationDetail(id){const n=(state.notifications||[]).find(n=>n.id===id);if(!n)return;const task=(state.work_tasks||[]).find(t=>t.id===n.task_id);let content=detailHeader(task?.title||'结果通知',n.status)+facts([['记录时间',date(n.created_at)],['发送尝试',String(n.attempts||0)+' 次']])+section('通知内容',paragraph(n.text));if(n.error)content+=section('发送情况',paragraph(n.error));content+=section('所属任务',titleButton('task',n.task_id,task?.title||'查看任务'));content+=technical(n);openDetail('通知详情',content);}
-function taskFields(){const f=$('#task-form').elements,query=f.action.value==='query';document.querySelectorAll('.query-field').forEach(n=>n.hidden=!query);f.question.required=query;f.sources.required=query;$('#task-text-field').hidden=query;f.text.required=!query;f.notify.disabled=!query;if(!query)f.notify.checked=true;const later=f.when.value==='later';$('#task-time-field').hidden=!later;f.execute_at.required=later;}
+function taskFields(){
+  const f=$('#task-form').elements,query=f.action.value==='query',research=f.action.value==='research';
+  document.querySelectorAll('.query-field').forEach(n=>n.hidden=!query);
+  document.querySelectorAll('.research-field').forEach(n=>n.hidden=!research);
+  f.question.closest('label').hidden=!(query||research);f.question.required=query||research;f.question.maxLength=research?12000:3000;f.sources.required=query;
+  $('#task-text-field').hidden=query||research;f.text.required=!query&&!research;f.notify.disabled=!query;
+  if(!query)f.notify.checked=true;
+  for(const name of ['research_rounds','research_budget','research_judge_budget']){f[name].disabled=!research;f[name].required=research;}
+  const later=f.when.value==='later';$('#task-time-field').hidden=!later;f.execute_at.required=later;
+}
 function openTask(){if(!taskRequestKey)taskRequestKey=crypto.randomUUID();taskFields();$('#task-dialog').showModal();}
 $('#task-form').addEventListener('change',taskFields);
-$('#task-form').addEventListener('submit',async event=>{event.preventDefault();const f=event.target.elements,body={title:f.title.value.trim(),action:f.action.value,notify:f.notify.checked,request_key:taskRequestKey||(taskRequestKey=crypto.randomUUID())};if(f.when.value==='later')body.execute_at=f.execute_at.value+(f.execute_at.value.length===16?':00':'')+'+08:00';if(body.action==='query'){body.question=f.question.value.trim();body.sources=f.sources.value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);}else body.text=f.text.value;$('#create-task').disabled=true;try{const result=await api('/api/tasks/create',body);$('#task-dialog').close();event.target.reset();taskRequestKey=null;taskFields();if(taskFilter==='finished')taskFilter='active';workTab='tasks';$('#task-search').value='';updateTaskControls();show('work');await refresh();notice(result.task.status==='ready'?'任务已排队，正在准备执行。':'任务已创建，将在指定时间开始。');}catch(error){notice(error.message,true);}finally{$('#create-task').disabled=false;}});
+$('#task-form').addEventListener('submit',async event=>{
+  event.preventDefault();const f=event.target.elements,research=f.action.value==='research';
+  const stamp=v=>v+(v.length===16?':00':'')+'+08:00';
+  let body={title:f.title.value.trim(),action:f.action.value,notify:f.notify.checked,request_key:taskRequestKey||(taskRequestKey=crypto.randomUUID())};
+  if(f.when.value==='later')body.execute_at=stamp(f.execute_at.value);
+  if(research){
+    body={title:body.title,question:f.question.value.trim(),request_key:body.request_key,
+      sources:f.research_sources.value.split(/\r?\n/).map(v=>v.trim()).filter(Boolean),
+      max_rounds:Number(f.research_rounds.value),budget_usd:Number(f.research_budget.value),judge_budget_usd:Number(f.research_judge_budget.value),
+      ...(body.execute_at?{execute_at:body.execute_at}:{})};
+    if(f.research_cwd.value.trim())body.cwd=f.research_cwd.value.trim();
+    if(f.research_deliver_at.value)body.deliver_at=stamp(f.research_deliver_at.value);
+    if(f.research_deadline.value)body.deadline=stamp(f.research_deadline.value);
+  }else if(body.action==='query'){body.question=f.question.value.trim();body.sources=f.sources.value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);}else body.text=f.text.value;
+  $('#create-task').disabled=true;
+  try{await api(research?'/api/research/create':'/api/tasks/create',body);$('#task-dialog').close();event.target.reset();taskRequestKey=null;taskFields();if(taskFilter==='finished')taskFilter='active';workTab='tasks';$('#task-search').value='';updateTaskControls();show('work');await refresh();notice(research?'资料查询已安排，可在这里查看进展和回答问题。':'任务已创建，将按安排执行。');}
+  catch(error){notice(error.message,true);}finally{$('#create-task').disabled=false;}
+});
 function updateTaskControls(){document.querySelectorAll('[data-task-filter]').forEach(n=>{const active=n.dataset.taskFilter===taskFilter;n.classList.toggle('active',active);n.setAttribute('aria-pressed',String(active));});document.querySelectorAll('[data-work-tab]').forEach(n=>{const active=n.dataset.workTab===workTab;n.classList.toggle('selected',active);n.setAttribute('aria-pressed',String(active));});}
 updateTaskControls();
 $('#settings-form').addEventListener('input',()=>{settingsRevision++;dirty=true;$('#settings-save-state').textContent='有未保存的修改';});
@@ -386,17 +418,17 @@ document.addEventListener('click',async event=>{
 });
 function plainResult(value){return String(value||'').replace(/^\s*\[\[AUTO_PAUSE\]\]\s*$/gm,'').replace(/\*\*|`|^#{1,6}\s*/gm,'').trim();}
 function batchProgress(t){const start=t.batch_start_round||0,total=Math.max(1,t.max_rounds-start),done=Math.min(total,Math.max(0,t.rounds-start));return {done,total,percent:Math.round(done/total*100),label:`本批次 ${done} / ${total} 轮`};}
-function autoBadge(t){if(t.status==='waiting_user')return badge('paused',t.rounds>=t.max_rounds?'轮次用完·等你决策':'等你回答');if(t.judge_enabled&&t.status==='running'&&['pending','reviewing'].includes(t.judge_state))return badge('running','评判者检查中');if(t.finish_reason==='goal_completed')return badge('completed','目标已完成');if(t.finish_reason==='round_limit')return badge('completed','轮次已用完');if(t.finish_reason==='judge_error')return badge('paused','评判待重试');return badge(t.status,t.status==='completed'?'本批次已结束':t.status==='running'?(t.child_pid?'本轮执行中':t.failures?'等待重试':'准备下一轮'):t.child_pid?'正在停止':'待继续');}
+function autoBadge(t){if(t.task_kind==='research'){if(t.research_report_id&&t.status==='paused')return badge('paused','已停止交付');if(t.finish_reason==='expired')return badge('expired','已到跟进截止');if(t.finish_reason==='goal_completed')return badge('completed',t.research_deliver_at&&new Date(t.research_deliver_at)>new Date()?'资料已备好·待交付':'资料已备好');if(t.status==='running'&&t.next_at&&new Date(t.next_at)>new Date()&&!['pending','reviewing'].includes(t.judge_state))return badge('scheduled',t.rounds?'等待下次查询':'待开始');}if(t.status==='waiting_user')return badge('paused',t.rounds>=t.max_rounds?'轮次用完·等你决策':'等你回答');if(t.judge_enabled&&t.status==='running'&&['pending','reviewing'].includes(t.judge_state))return badge('running','评判者检查中');if(t.finish_reason==='goal_completed')return badge('completed','目标已完成');if(t.finish_reason==='round_limit')return badge('completed','轮次已用完');if(t.finish_reason==='judge_error')return badge('paused','评判待重试');return badge(t.status,t.status==='completed'?'本批次已结束':t.status==='running'?(t.child_pid?'本轮执行中':t.failures?'等待重试':'准备下一轮'):t.child_pid?'正在停止':'待继续');}
 function judgeDeliveryText(q){const s=q.feishu_delivery?.status;return ({sent:'飞书问题卡片已发送',pending:'飞书问题卡片待发送',retry:'飞书问题卡片等待重试',sending:'飞书问题卡片正在发送',unknown:'飞书投递结果待核对，可在这里回答',quiet:'飞书通知已静音，可在这里回答',cancelled:'飞书通知已取消',expired:'飞书通知已过期',not_queued:'飞书问题卡片尚未排队'})[s]||(s?'飞书投递异常，可在这里回答':'');}
 function progressExcerpt(t){const text=plainResult(t.last_result);return text?text.replace(/^本轮进展\s*/,'').replace(/\s+/g,' ').slice(0,240):'还没有执行记录。开始后，每轮的实际产物与下一步会保存在这里。';}
-function nextStep(t){if(t.status==='waiting_user')return '请回复飞书评判者卡片，或打开进展回答待决问题。';if(t.judge_next_prompt)return t.judge_next_prompt.slice(0,160);const text=plainResult(t.last_result),match=text.match(/(?:下一步(?:可执行)?|下一项[^\n]*?任务)[：:\s]*\n?([\s\S]*)/);return match?match[1].replace(/\s+/g,' ').trim().slice(0,160):'下一轮承接原目标和已有进展，确认并执行尚未完成的工作。';}
+function nextStep(t){if(t.task_kind==='research'&&t.research_report_id&&t.status==='paused')return '资料保留，后续交付已停止。';if(t.task_kind==='research'&&t.finish_reason==='goal_completed')return t.research_deliver_at?'已安排 '+dateShort(t.research_deliver_at)+' 交付，可在详情提前查看资料。':'资料已整理，通知状态可在详情查看。';if(t.status==='waiting_user')return '请回复飞书评判者卡片，或打开进展回答待决问题。';if(t.judge_next_prompt)return t.judge_next_prompt.slice(0,160);const text=plainResult(t.last_result),match=text.match(/(?:下一步(?:可执行)?|下一项[^\n]*?任务)[：:\s]*\n?([\s\S]*)/);return match?match[1].replace(/\s+/g,' ').trim().slice(0,160):'下一轮承接原目标和已有进展，确认并执行尚未完成的工作。';}
 function renderAuto(){
   const rank=t=>t.status==='waiting_user'?0:t.status==='running'?1:2;
-  const rows=[...(state.auto?.tasks||[])].sort((a,b)=>rank(a)-rank(b)||String(b.updated_at).localeCompare(String(a.updated_at)));
+  const rows=[...(state.auto?.tasks||[])].filter(t=>t.task_kind!=='research').sort((a,b)=>rank(a)-rank(b)||String(b.updated_at).localeCompare(String(a.updated_at)));
   paint('#auto-body',rows.length?rows.map(t=>{const progress=batchProgress(t),turns=(state.auto.turns||[]).filter(r=>r.task_id===t.id&&r.round>(t.batch_start_round||0)),failed=turns.filter(r=>r.status==='failed').length,waiting=t.status==='waiting_user',folder=t.cwd.split(/[\\/]/).filter(Boolean).slice(-1)[0]||t.cwd;
     return `<article class="auto-task-card${waiting?' needs-you':''}"><div class="auto-card-head">${autoBadge(t)}<span class="auto-meta" title="${escapeHTML(t.cwd)}">${escapeHTML(modelLabel(t.active_model||t.model))}${t.active_model&&t.active_model!==t.model?'（已降级）':''} · ${escapeHTML(folder)}</span></div><h2>${titleButton('auto-detail',t.id,t.title)}</h2><div class="batch-heading"><span>${progress.label}</span><span>累计 ${t.rounds} 轮</span></div><progress max="${progress.total}" value="${progress.done}" aria-label="本批次已尝试 ${progress.done} 轮，共 ${progress.total} 轮"></progress><div class="next-step${waiting?' is-you':''}"><span>${waiting?'需要你':'下一步'}</span><p>${escapeHTML(nextStep(t))}</p></div>${failed?`<p class="inline-warn">本批次有 ${failed} 轮失败</p>`:''}${t.error?`<p class="inline-error">${escapeHTML(t.error.slice(0,180))}</p>`:''}<details class="auto-progress"><summary>最近一轮进展</summary><p>${escapeHTML(progressExcerpt(t))}</p></details><div class="auto-card-foot">${autoControl(t)}<button class="button secondary compact" data-auto-detail="${escapeHTML(t.id)}">查看进展${icon('arrow')}</button></div></article>`;}).join(''):empty('从一个明确的目标开始','新建 AI 任务，选择本次执行轮数。每轮承接上一轮进展，产物与下一步随时可查。'));
 }
-function autoControl(t){return ['running','waiting_user'].includes(t.status)?`<button class="button secondary compact" data-auto-action="stop" data-auto-id="${escapeHTML(t.id)}">停止</button>`:`<button class="button primary compact" data-auto-batch="${escapeHTML(t.id)}" ${t.child_pid?'disabled':''}>${t.child_pid?'正在停止':'再执行一批'}</button>`;}
+function autoControl(t){if(t.task_kind==='research'&&t.research_report_id)return t.research_deliver_at&&new Date(t.research_deliver_at)>new Date()&&t.status!=='paused'?`<button class="button secondary compact" data-auto-action="stop" data-auto-id="${escapeHTML(t.id)}">停止交付</button>`:'';return ['running','waiting_user'].includes(t.status)?`<button class="button secondary compact" data-auto-action="stop" data-auto-id="${escapeHTML(t.id)}">停止</button>`:`<button class="button primary compact" data-auto-batch="${escapeHTML(t.id)}" ${t.child_pid?'disabled':''}>${t.child_pid?'正在停止':'再执行一批'}</button>`;}
 let autoDetailRevision=0;
 async function autoDetail(id){
   const revision=++autoDetailRevision;
@@ -406,12 +438,17 @@ async function autoDetail(id){
   const t=data.task,turns=data.turns,progress=batchProgress(t);
   let content=autoBadge(t)+`<h3 class="detail-title">${escapeHTML(t.title)}</h3>`+facts([['本批次',progress.label],['累计执行',`${t.rounds} 轮`],['工作目录',t.cwd],['单轮预算',t.budget_usd===0?'不设上限':`${t.budget_usd} USD`]])+`<div class="detail-actions">${autoControl(t)}<button class="button secondary" data-auto-detail="${escapeHTML(id)}">刷新进展</button></div>`;
   if(t.error)content+=section('最近异常',paragraph(t.error)+(t.status==='running'?'<p class="muted">稍后沿用原会话重试，尝试计入本批次轮数。</p>':''));
+  if(t.task_kind==='research'){
+    content+=section('资料查询安排',facts([['开始时间',date(t.research_start_at)],['交付时间',t.research_deliver_at?date(t.research_deliver_at):'完成后发送'],['跟进截止',date(t.research_deadline)],['下次执行',t.status==='running'&&t.next_at?date(t.next_at):'—']]));
+    if(t.research_report_id&&/^[a-f0-9]{32}$/.test(t.research_report_id))content+=`<p><a class="button primary" href="/artifacts/${t.research_report_id}" target="_blank" rel="noopener noreferrer">打开资料报告</a></p>`;
+    if((data.research_deliveries||[]).length)content+=section('交付状态',listMarkup(data.research_deliveries,d=>escapeHTML(({web:'网页可查看',feishu:'飞书',desktop:'桌宠'})[d.channel]||d.channel)+' · '+badge(d.status)+(d.status==='pending'?' · '+escapeHTML(date(d.available_at)):'')+(d.error?' · '+escapeHTML(d.error):'')));
+  }
   const pending=(data.questions||[]).find(q=>q.id===t.judge_question_id&&q.state==='open');
   if(pending)content+=section('评判者需要你的回答',paragraph(pending.question)+paragraph((pending.options||[]).map((v,i)=>String.fromCharCode(65+i)+'. '+v).join('\n'))+(pending.recommendation?paragraph('建议：'+pending.recommendation):'')+paragraph(judgeDeliveryText(pending))+(t.rounds>=t.max_rounds?paragraph('本批轮次已用完，回答不会自动增加执行轮数。'):'')+`<form data-judge-answer="${escapeHTML(pending.id)}" data-task-id="${escapeHTML(t.id)}"><label>你的选择或补充<textarea name="answer" rows="3" maxlength="4000" required></textarea></label><button class="button primary compact" type="submit">提交回答</button></form>`);
-  if((data.reviews||[]).length)content+=section('评判记录与下轮指令',data.reviews.map((r,i)=>`<details class="turn-record" ${i===0?'open':''}><summary><span>${escapeHTML(({continue:'继续推进',ask_user:'向你提问',complete:'确认完成'})[r.decision]||'评判未完成')}</span><span class="sub">${date(r.started_at)}</span></summary>${paragraph(r.summary||r.error||'正在检查')}<p class="sub">${escapeHTML(r.model||t.judge_model||'沿用首选模型')}${r.cost_usd!=null?' · '+escapeHTML(String(r.cost_usd))+' USD':''}</p>${r.next_prompt?section('给执行者的指令',paragraph(r.next_prompt)):''}</details>`).join(''));
+  if((data.reviews||[]).length)content+=section('评判记录与下轮指令',data.reviews.map((r,i)=>`<details class="turn-record" ${i===0?'open':''}><summary><span>${escapeHTML(({continue:'继续推进',ask_user:'向你提问',complete:'确认完成',defer:'延后查询'})[r.decision]||'评判未完成')}</span><span class="sub">${date(r.started_at)}</span></summary>${paragraph(r.summary||r.error||'正在检查')}<p class="sub">${escapeHTML(r.model||t.judge_model||'沿用首选模型')}${r.cost_usd!=null?' · '+escapeHTML(String(r.cost_usd))+' USD':''}</p>${r.resume_at?paragraph('下次查询：'+date(r.resume_at)):''}${r.next_prompt?section('给执行者的指令',paragraph(r.next_prompt)):''}</details>`).join(''));
   content+=section('每轮进展与下一步',turns.length?turns.map((r,i)=>`<details class="turn-record" ${i===0?'open':''}><summary><span>第 ${r.round} 轮</span>${badge(r.status)}<span class="sub">${date(r.started_at)}</span></summary>${r.model?`<p class="turn-model">实际使用：${escapeHTML(r.model)}</p>`:''}${(r.model_attempts||[]).length>1?`<div class="fallback-attempts">${r.model_attempts.map(a=>`<p>${badge(a.status)} ${escapeHTML(a.model)}${a.error?`<span class="sub"> · ${escapeHTML(a.error.slice(0,180))}</span>`:''}</p>`).join('')}</div>`:''}${paragraph(plainResult(r.result||r.error||'本轮正在执行，结束后显示进展与下一步。'))}<button class="button secondary compact" data-record="auto:${escapeHTML(r.id)}">查看执行过程与产物</button></details>`).join(''):empty('等待首轮执行'));
   content+=`<details class="technical"><summary>任务目标与执行要求</summary>${section('原始目标',paragraph(t.prompt))}${section('每轮要求',paragraph(t.continuation))}${facts([['执行引擎','Claude'],['首选模型',t.model],['最近使用',t.active_model||'尚未执行'],['备用顺序',(state.settings.fallback_enabled?state.settings.fallback_models:[]).join(' → ')||'未启用'],['会话 ID',t.session_id],['轮间隔',`${t.interval_seconds} 秒`]])}</details>`;
-  content+=technical(t);openDetail('AI 任务进展',content);
+  content+=technical(t);openDetail(t.task_kind==='research'?'资料查询进展':'AI 任务进展',content);
 }
 let autoCreatedId=null;
 $('#page-new-auto').addEventListener('click',()=>{if(!autoCreatedId)$('#auto-form').elements.budget_usd.value=state?.settings?.budget_usd??3;if(!autoCreatedId)$('#auto-form').elements.judge_model.value=state?.settings?.model||'';$('#auto-dialog').showModal();});
@@ -441,7 +478,7 @@ document.addEventListener('click',async event=>{
 });
 function routeView(url=new URL(location.href)){
   const view=url.pathname==='/files'?'files':url.pathname==='/fish'?'fish':url.searchParams.get('view')||url.searchParams.get('fish')||'overview';
-  if(view==='local-windows')return 'daxiaojie';
+  if(['local-windows','fish','bailong','hakimi'].includes(view))return 'daxiaojie';
   return names[view]?view:view==='execution'?'activity':'overview';
 }
 let locationRevision=0;
@@ -449,7 +486,7 @@ async function openLocation(value,navigate=false){
   const url=value instanceof URL?value:new URL(value,location.origin);if(url.origin!==location.origin)return;
   const revision=++locationRevision,params=url.searchParams;let view=routeView(url);
   if(params.get('view')==='local-windows'&&/^[a-f0-9]{32}$/.test(params.get('window')||'')){
-    try{const owner=await api('/api/local-windows/'+params.get('window')+'/owner');if(['daxiaojie','hakimi'].includes(owner.agent_id))view=owner.agent_id;}catch{}
+    try{const owner=await api('/api/local-windows/'+params.get('window')+'/owner');if(owner.agent_id==='daxiaojie')view=owner.agent_id;}catch{}
   }
   const execution=params.get('execution')||(params.get('fish')==='execution'&&params.get('id')?'work:'+params.get('id'):null);
   const autoTask=view==='auto'?params.get('task'):null;

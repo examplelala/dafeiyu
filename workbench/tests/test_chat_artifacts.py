@@ -190,7 +190,7 @@ class ExhibitTests(unittest.TestCase):
         self.assertNotIn('radius_m', item['map'])
         self.assertEqual(validate_map(item['map'])['points'][0]['distance_kind'], 'straight')
 
-    def test_device_reference_is_read_once_and_phone_never_falls_back_to_computer(self):
+    def test_device_reference_is_snapshotted_and_phone_falls_back_to_computer(self):
         from store import Store
         from core.location import LocationRepository
         with tempfile.TemporaryDirectory() as folder:
@@ -219,11 +219,16 @@ class ExhibitTests(unittest.TestCase):
             data['map']['user_location'] = 'phone'
             receipt = store.create(data)
             normalized = store.read(receipt['id'])['map']
+            self.assertEqual(normalized['reference']['location'], [121, 30])
+            self.assertNotIn('location_update', receipt)
+            locations['computer'].disable()
+            receipt = store.create(data)
+            normalized = store.read(receipt['id'])['map']
             self.assertIn('location-update?device=phone', receipt['markdown'])
             self.assertEqual(normalized['location_device'], 'phone')
             self.assertNotIn('reference', normalized)
             self.assertIn('定位', normalized['location_note'])
-            self.assertTrue(locations['computer'].status()['usable'])
+            self.assertFalse(locations['computer'].status()['usable'])
 
     def test_missing_stale_and_imprecise_reference_do_not_publish_user_coordinates(self):
         for changes in ({'user_location': 'phone'}, {'reference': {'name': '我的位置', 'kind': 'user',
